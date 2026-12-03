@@ -1,40 +1,74 @@
 // Local product catalogue adapter separated from UI components.
-// Only authoritative product/accessory/hotspot identifiers present in this
-// repository are listed here. No technical specifications, prices, images,
-// compatibility rules, or duplicate products are fabricated.
+// Connects the BP-15C printer series to its four GLB models in backend/models/.
+// Preserves legacy ID 'BP-51C' so existing quotes, recent history, and backend
+// analytics continue resolving cleanly without modifying historical records.
 
 export const CATALOGUE_PRODUCTS = [
   {
-    id: 'BP-51C',
-    modelNumber: 'BP-51C',
-    name: 'Sharp BP-51C',
+    id: 'BP-15C',
+    modelNumber: 'BP-15C',
+    name: 'Sharp BP-15C',
     category: 'Multifunction Printer',
-    series: 'BP Series',
-    image: null, // No product image asset is bundled in this repository yet.
-    summary: 'Configurable Sharp BP Series office multifunction system. Select optional accessories below to prepare a configuration summary.',
+    series: 'BP-15C',
+    legacyIds: ['BP-51C'],
+    image: null,
+    summary: 'Configurable Sharp BP-15C multifunction printer series. Inspect in 3D, download all four models for offline use, configure optional accessories, and place in Android AR.',
     specifications: [
-      { label: 'Model', value: 'BP-51C' },
-      { label: 'Series', value: 'BP Series' },
+      { label: 'Series', value: 'BP-15C' },
+      { label: 'Base model', value: 'TU11 (Base-Model-TU11.glb)' },
       { label: 'Configurable options', value: '3 optional accessories (quantity fixed to 1 each)' },
     ],
-    // Existing project accessories only; no extra/normal paper trays reintroduced.
+    // Authoritative 4-file mapping for the BP-15C series.
+    modelFiles: [
+      {
+        key: 'base',
+        role: 'base',
+        accessoryId: null,
+        label: 'Base printer (TU11)',
+        filename: 'Base-Model-TU11.glb',
+      },
+      {
+        key: 'BP-DE12',
+        role: 'accessory',
+        accessoryId: 'BP-DE12',
+        label: 'Paper drawer (BP-DE12)',
+        filename: 'TRAY-DE12.glb',
+      },
+      {
+        key: 'BP-FN15',
+        role: 'accessory',
+        accessoryId: 'BP-FN15',
+        label: 'Finisher (BP-FN15)',
+        filename: 'Finisher-FN15.glb',
+      },
+      {
+        key: 'BP-LC10',
+        role: 'accessory',
+        accessoryId: 'BP-LC10',
+        label: 'Large-capacity tray (BP-LC10)',
+        filename: 'Large-Capacitor-LC10.glb',
+      },
+    ],
     accessories: [
       {
         id: 'BP-DE12',
         name: 'Paper drawer',
         code: 'BP-DE12',
+        modelFilename: 'TRAY-DE12.glb',
         description: 'Optional paper drawer module (quantity fixed to 1).',
       },
       {
         id: 'BP-FN15',
         name: 'Finisher',
         code: 'BP-FN15',
+        modelFilename: 'Finisher-FN15.glb',
         description: 'Optional finishing unit (quantity fixed to 1).',
       },
       {
         id: 'BP-LC10',
         name: 'Large-capacity tray',
         code: 'BP-LC10',
+        modelFilename: 'Large-Capacitor-LC10.glb',
         description: 'Optional large-capacity paper tray (quantity fixed to 1).',
       },
     ],
@@ -44,16 +78,16 @@ export const CATALOGUE_PRODUCTS = [
     ],
     capabilities: {
       model3d: {
-        available: false,
-        reason: 'No 3D GLB model asset or 3D viewer runtime is bundled in this repository yet.',
+        available: true,
+        reason: null,
       },
       hotspots: {
         available: false,
-        reason: 'Hotspot media assets and 3D viewer integration are not bundled in this repository yet.',
+        reason: 'Hotspot media assets are not bundled in this build.',
       },
       nativeAr: {
-        available: false,
-        reason: 'The native sharp-ar Android module (SceneView/ARCore) and local GLB model files are not present in this repository.',
+        available: true,
+        reason: null,
       },
       pricing: {
         available: false,
@@ -68,7 +102,9 @@ export const CATALOGUE_CATEGORIES = [
 ];
 
 export function getProductById(productId) {
-  return CATALOGUE_PRODUCTS.find((p) => p.id === productId) ?? null;
+  return CATALOGUE_PRODUCTS.find(
+    (p) => p.id === productId || p.legacyIds?.includes(productId)
+  ) ?? null;
 }
 
 export function searchProducts({ query = '', category = 'All' } = {}) {
@@ -80,6 +116,7 @@ export function searchProducts({ query = '', category = 'All' } = {}) {
       product.name.toLowerCase().includes(q)
       || product.modelNumber.toLowerCase().includes(q)
       || product.id.toLowerCase().includes(q)
+      || (product.legacyIds ?? []).some((id) => id.toLowerCase().includes(q))
       || (product.category ?? '').toLowerCase().includes(q)
       || (product.series ?? '').toLowerCase().includes(q)
     );

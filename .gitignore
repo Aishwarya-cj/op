@@ -44,6 +44,8 @@ frontend/android/app/build/
 frontend/android/app/.cxx/
 frontend/android/local.properties
 frontend/android/.idea/
+frontend/modules/sharp-ar/android/build/
+frontend/modules/sharp-ar/android/.gradle/
 *.apk
 *.aab
 *.ap_

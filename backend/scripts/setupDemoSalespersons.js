@@ -11,9 +11,9 @@ if (process.env.ENABLE_DEMO_ADMIN !== 'true' && process.env.ENABLE_DEMO_USERS !=
   process.exit(1);
 }
 
-const { db } = await import('../database.js');
-const { applyCoreSchema, applyAuthSchema } = await import('../schema.js');
-const { ensureSalespersonAccount } = await import('../auth.js');
+const { db } = await import('../src/db/database.js');
+const { applyCoreSchema, applyAuthSchema } = await import('../src/db/schema.js');
+const { ensureSalespersonAccount } = await import('../src/auth/authService.js');
 
 applyCoreSchema(db);
 applyAuthSchema(db);

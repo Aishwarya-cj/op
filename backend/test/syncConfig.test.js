@@ -3,7 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   TEST_MODE, TEST_INTERVAL_MS, DAILY_INTERVAL_MS, SYNC_CONFIG, createSyncConfig,
-} from '../../frontend/syncConfig.js';
+} from '../../frontend/src/sync/syncConfig.js';
 
 describe('sync interval configuration', () => {
   test('test mode uses a 10-minute upload interval while normal mode remains 24 hours', () => {

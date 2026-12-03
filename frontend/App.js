@@ -5,39 +5,40 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import NetInfo from '@react-native-community/netinfo';
-import { startAutoSync } from './autoSync';
-import { registerBackgroundSync } from './backgroundSync';
+import { startAutoSync } from './src/sync/autoSync';
+import { registerBackgroundSync } from './src/sync/backgroundSync';
 import {
   setSyncAuthContext, resetSyncEngineCache, subscribeSyncEvents, consumePendingSyncNotice,
-} from './syncService';
+} from './src/sync/syncService';
 import {
   startSessionTracking, setTrackedUser, closeTrackedSession,
-} from './sessionTracking';
-import { resetLocalAnalyticsDatabase } from './localDatabase';
+} from './src/tracking/sessionTracking';
+import { resetLocalAnalyticsDatabase } from './src/storage/localDatabase';
 import { COLORS, SPACING } from './src/theme';
 import { DASH } from './src/components/DashboardWidgets';
 import { SyncStatusBar } from './src/components/SyncStatusBar';
-import { authApi, adminApi } from './src/services/adminApi';
+import { authApi, adminApi } from './src/services/apiClient';
 import {
   saveAuthSession, loadAuthSession, clearAuthSession, canUseOfflineSalespersonSession,
-} from './src/services/authStorage';
+} from './src/storage/authStorage';
 import { reconcilePendingPdfAnalytics } from './src/services/pdfExportService';
 import {
   BarChartIcon, GlobeIcon, HomeIcon, PeopleIcon, ProductsIcon, QuoteIcon,
 } from './src/components/Icons';
-import { LoginScreen } from './src/screens/LoginScreen';
-import { OverviewScreen } from './src/screens/OverviewScreen';
-import { SalespersonsScreen } from './src/screens/SalespersonsScreen';
-import { SalespersonDetailScreen } from './src/screens/SalespersonDetailScreen';
-import { CountriesScreen } from './src/screens/CountriesScreen';
-import { CountryDetailScreen } from './src/screens/CountryDetailScreen';
-import { TrackingPocScreen } from './src/screens/TrackingPocScreen';
-import { SalespersonHomeScreen } from './src/screens/SalespersonHomeScreen';
-import { CatalogueScreen } from './src/screens/CatalogueScreen';
-import { ProductDetailScreen } from './src/screens/ProductDetailScreen';
-import { ProductConfigScreen } from './src/screens/ProductConfigScreen';
-import { QuotesScreen } from './src/screens/QuotesScreen';
-import { SalespersonProfileScreen } from './src/screens/SalespersonProfileScreen';
+import { LoginScreen } from './src/screens/auth/LoginScreen';
+import { OverviewScreen } from './src/screens/admin/OverviewScreen';
+import { SalespersonsScreen } from './src/screens/admin/SalespersonsScreen';
+import { SalespersonDetailScreen } from './src/screens/admin/SalespersonDetailScreen';
+import { CountriesScreen } from './src/screens/admin/CountriesScreen';
+import { CountryDetailScreen } from './src/screens/admin/CountryDetailScreen';
+import { TrackingPocScreen } from './src/screens/dev/TrackingPocScreen';
+import { SalespersonHomeScreen } from './src/screens/salesperson/SalespersonHomeScreen';
+import { CatalogueScreen } from './src/screens/salesperson/CatalogueScreen';
+import { ProductDetailScreen } from './src/screens/salesperson/ProductDetailScreen';
+import { ProductConfigScreen } from './src/screens/salesperson/ProductConfigScreen';
+import { Product3DViewerScreen } from './src/screens/salesperson/Product3DViewerScreen';
+import { QuotesScreen } from './src/screens/salesperson/QuotesScreen';
+import { SalespersonProfileScreen } from './src/screens/salesperson/SalespersonProfileScreen';
 
 const INITIAL_FILTERS = { period: 'last_7_days', country: null, subsidiary: null };
 
@@ -75,6 +76,7 @@ export default function App() {
   const [catalogueQuery, setCatalogueQuery] = useState('');
   const [activeProductId, setActiveProductId] = useState(null);
   const [configuringProductId, setConfiguringProductId] = useState(null);
+  const [viewing3D, setViewing3D] = useState(null); // { productId, selectedAccessoryIds } | null
 
   const [autoSyncState, setAutoSyncState] = useState({
     message: 'Checking schedule...',
@@ -288,6 +290,7 @@ export default function App() {
     setCatalogueQuery('');
     setActiveProductId(null);
     setConfiguringProductId(null);
+    setViewing3D(null);
     setSyncUploading(false);
     dismissSyncNotice();
     shownNoticeIdsRef.current.clear();
@@ -317,6 +320,7 @@ export default function App() {
     setSalesTab('home');
     setActiveProductId(null);
     setConfiguringProductId(null);
+    setViewing3D(null);
   }, []);
 
   const handleSignOut = useCallback(async () => {
@@ -408,13 +412,28 @@ export default function App() {
           onDismiss={dismissSyncNotice}
         />
         <View style={styles.body}>
-          {configuringProductId ? (
+          {viewing3D ? (
+            <Product3DViewerScreen
+              productId={viewing3D.productId}
+              selectedAccessoryIds={viewing3D.selectedAccessoryIds}
+              onBack={() => setViewing3D(null)}
+              onConfigure={(id) => {
+                setViewing3D(null);
+                setConfiguringProductId(id);
+              }}
+            />
+          ) : configuringProductId ? (
             <ProductConfigScreen
               productId={configuringProductId}
               user={session.account}
               onBack={() => setConfiguringProductId(null)}
+              onOpen3D={(id, ids) => {
+                setConfiguringProductId(null);
+                setViewing3D({ productId: id, selectedAccessoryIds: ids });
+              }}
               onOpenQuotes={() => {
                 setConfiguringProductId(null);
+                setViewing3D(null);
                 setActiveProductId(null);
                 setSalesTab('quotes');
               }}
@@ -425,8 +444,10 @@ export default function App() {
               user={session.account}
               onBack={() => setActiveProductId(null)}
               onConfigure={(id) => setConfiguringProductId(id)}
+              onOpen3D={(id, ids) => setViewing3D({ productId: id, selectedAccessoryIds: ids })}
               onOpenQuotes={() => {
                 setActiveProductId(null);
+                setViewing3D(null);
                 setSalesTab('quotes');
               }}
             />
@@ -467,12 +488,13 @@ export default function App() {
 
         <View style={styles.tabBar} accessibilityRole="tablist">
           {SALESPERSON_TABS.map(({ key, label, Icon }) => {
-            const active = salesTab === key && !activeProductId && !configuringProductId;
+            const active = salesTab === key && !activeProductId && !configuringProductId && !viewing3D;
             const color = active ? COLORS.accent : COLORS.textMuted;
             return (
               <Pressable
                 key={key}
                 onPress={() => {
+                  setViewing3D(null);
                   setConfiguringProductId(null);
                   setActiveProductId(null);
                   setSalesTab(key);

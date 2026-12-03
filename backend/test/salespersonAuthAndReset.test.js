@@ -5,11 +5,11 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { applyCoreSchema, applyAuthSchema } from '../schema.js';
-import { createApp } from '../app.js';
-import { ensureAdminAccount, ensureSalespersonAccount } from '../auth.js';
+import { applyCoreSchema, applyAuthSchema } from '../src/db/schema.js';
+import { createApp } from '../src/app.js';
+import { ensureAdminAccount, ensureSalespersonAccount } from '../src/auth/authService.js';
 import { resetAnalyticsDatabase } from '../scripts/resetAnalyticsData.js';
-import { createSessionTracker } from '../../frontend/sessionEngine.js';
+import { createSessionTracker } from '../../frontend/src/tracking/sessionEngine.js';
 
 const TZ = 'Asia/Kolkata';
 const START_NOW = Date.parse('2026-11-24T06:00:00.000Z');

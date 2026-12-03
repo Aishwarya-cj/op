@@ -1,43 +1,35 @@
-import { NativeModules, Platform } from 'react-native';
-import { recordNativeArSession } from '../../sessionTracking';
+import { Platform } from 'react-native';
+import { requireOptionalNativeModule } from 'expo-modules-core';
+import { recordNativeArSession } from '../tracking/sessionTracking';
+import { resolveModelsForAR } from '../models/modelManager';
 
-// Integration boundary for the native Android AR module (sharp-ar / SceneView / ARCore).
+// Integration bridge for the local Expo module `frontend/modules/sharp-ar`
+// (Android SceneView / ARCore).
 //
-// Lifecycle contract when sharp-ar is linked into a native build:
-// - RN AppState transitions to 'background' while the native Android AR Activity is visible.
-// - Therefore, RN foreground tracking pauses automatically when AR launches, and the native
-//   module measures elapsed foreground time using Android SystemClock.elapsedRealtime()
-//   (monotonic clock) across onResume/onPause of the AR Activity.
-// - When the AR Activity closes, launchNativeAr() persists the native elapsed duration via
-//   recordNativeArSession(productId, elapsedForegroundMs) without double-counting RN time.
-//
-// In the current repository, NativeModules.SharpAr is absent. This bridge reports
-// availability honestly and NEVER simulates AR analytics.
+// Rules enforced:
+// 1. AR ALWAYS uses local persistent model files only — never downloads over network.
+// 2. If base or any selected accessory file is missing locally, returns a clear
+//    download warning and does NOT launch AR or record an AR analytics session.
+// 3. Measures real foreground AR time via Android SystemClock.elapsedRealtime() inside
+//    PrinterArActivity and records it via recordNativeArSession() only if AR actually opened.
 
-const SharpArNative = NativeModules?.SharpAr ?? null;
+const SharpArNative = Platform.OS === 'android'
+  ? requireOptionalNativeModule('SharpAr')
+  : null;
 
-export async function getNativeArStatus(product) {
+export async function getNativeArStatus() {
   if (Platform.OS !== 'android') {
     return {
       available: false,
       code: 'unsupported_platform',
-      reason: 'Native AR (SceneView/ARCore) is only supported on Android devices.',
+      reason: 'AR placement is only supported on ARCore-capable Android devices. 3D View remains available.',
     };
   }
-  if (!SharpArNative || typeof SharpArNative.launchAr !== 'function') {
+  if (!SharpArNative || typeof SharpArNative.open !== 'function') {
     return {
       available: false,
       code: 'module_missing',
-      reason: product?.capabilities?.nativeAr?.reason
-        || 'Native AR module (sharp-ar) is not linked in this build.',
-    };
-  }
-  if (!product?.capabilities?.nativeAr?.available) {
-    return {
-      available: false,
-      code: 'asset_missing',
-      reason: product?.capabilities?.nativeAr?.reason
-        || 'Local 3D model asset required for AR is not available on this device.',
+      reason: 'Rebuild the Android app to link the native sharp-ar module. 3D View remains available.',
     };
   }
   if (typeof SharpArNative.checkAvailability === 'function') {
@@ -46,15 +38,15 @@ export async function getNativeArStatus(product) {
       if (!check?.supported) {
         return {
           available: false,
-          code: check?.code || 'ar_unsupported',
-          reason: check?.reason || 'ARCore services are not available on this device.',
+          code: 'ar_unsupported',
+          reason: 'This Android device does not support Google Play Services for AR (ARCore). 3D View remains available.',
         };
       }
     } catch (error) {
       return {
         available: false,
         code: 'check_failed',
-        reason: error?.message || 'Could not verify AR availability.',
+        reason: error?.message || 'Could not verify ARCore support on this device.',
       };
     }
   }
@@ -62,28 +54,45 @@ export async function getNativeArStatus(product) {
 }
 
 export async function launchNativeAr({ product, selectedAccessoryIds = [] }) {
-  const status = await getNativeArStatus(product);
+  // 1. Check local files FIRST (even when online; makes zero network requests).
+  const localCheck = await resolveModelsForAR(product.id, selectedAccessoryIds);
+  if (!localCheck.ok) {
+    return {
+      launched: false,
+      code: localCheck.code,
+      reason: localCheck.message,
+    };
+  }
+
+  // 2. Check native AR module & ARCore availability on this device.
+  const status = await getNativeArStatus();
   if (!status.available) {
     return { launched: false, ...status };
   }
+
+  // 3. Launch native PrinterArActivity with local file:// URIs only.
   try {
-    const result = await SharpArNative.launchAr({
-      productId: product.id,
-      accessoryIds: selectedAccessoryIds,
-    });
-    if (result?.status === 'permission_denied') {
-      return { launched: false, code: 'permission_denied', reason: 'Camera permission is required for AR.' };
-    }
+    const result = await SharpArNative.open(localCheck.fileUris);
     const elapsedMs = Number(result?.elapsedForegroundMs ?? 0);
     if (result?.opened) {
-      await recordNativeArSession(product.id, Number.isFinite(elapsedMs) && elapsedMs >= 0 ? elapsedMs : 0);
+      await recordNativeArSession(
+        product.id,
+        Number.isFinite(elapsedMs) && elapsedMs >= 0 ? elapsedMs : 0
+      );
+      return { launched: true, elapsedMs };
     }
-    return { launched: true, elapsedMs };
+    // Failed to open AR scene — do NOT count as an AR session.
+    return {
+      launched: false,
+      code: 'not_opened',
+      reason: 'AR camera did not start. Check camera permission and Google Play Services for AR.',
+    };
   } catch (error) {
+    // Launch error — do NOT count as an AR session.
     return {
       launched: false,
       code: 'launch_failed',
-      reason: error?.message || 'Native AR failed to open.',
+      reason: error?.message || 'Could not open AR on this device.',
     };
   }
 }

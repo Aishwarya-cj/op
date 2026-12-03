@@ -12,9 +12,9 @@ if (process.env.ENABLE_DEMO_ADMIN !== 'true') {
   process.exit(1);
 }
 
-const { db } = await import('../database.js');
-const { applyAuthSchema } = await import('../schema.js');
-const { ensureAdminAccount } = await import('../auth.js');
+const { db } = await import('../src/db/database.js');
+const { applyAuthSchema } = await import('../src/db/schema.js');
+const { ensureAdminAccount } = await import('../src/auth/authService.js');
 
 applyAuthSchema(db);
 const result = await ensureAdminAccount(db, {

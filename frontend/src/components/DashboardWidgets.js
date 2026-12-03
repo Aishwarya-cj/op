@@ -5,7 +5,7 @@ import {
 import {
   formatDuration, formatBarDuration, formatNumber, formatRelativeDay, getInitials,
 } from '../utils/format';
-import { TEST_MODE } from '../../syncConfig';
+import { TEST_MODE } from '../sync/syncConfig';
 
 // Design palette matching the 5 reference screenshots (absanalytics.vercel.app)
 export const DASH = {

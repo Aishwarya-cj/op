@@ -5,10 +5,10 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { applyCoreSchema, applyAuthSchema } from '../schema.js';
-import { createBatchSync } from '../batchSync.js';
-import { ensureSalespersonAccount } from '../auth.js';
-import { createDailySyncEngine } from '../../frontend/dailySyncEngine.js';
+import { applyCoreSchema, applyAuthSchema } from '../src/db/schema.js';
+import { createBatchSync } from '../src/sync/batchSync.js';
+import { ensureSalespersonAccount } from '../src/auth/authService.js';
+import { createDailySyncEngine } from '../../frontend/src/sync/dailySyncEngine.js';
 
 const BASE_CONFIG = {
   apiUrl: 'https://test.local',

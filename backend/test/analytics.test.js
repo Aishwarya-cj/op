@@ -3,10 +3,10 @@
 import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { applyCoreSchema, applyAuthSchema } from '../schema.js';
-import { createApp } from '../app.js';
-import { ensureAdminAccount, ensureSalespersonAccount } from '../auth.js';
-import { resolvePeriod, buildBuckets } from '../periods.js';
+import { applyCoreSchema, applyAuthSchema } from '../src/db/schema.js';
+import { createApp } from '../src/app.js';
+import { ensureAdminAccount, ensureSalespersonAccount } from '../src/auth/authService.js';
+import { resolvePeriod, buildBuckets } from '../src/analytics/periods.js';
 
 const TZ = 'Asia/Kolkata';
 // 2026-11-24 11:30 IST

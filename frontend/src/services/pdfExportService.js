@@ -3,8 +3,8 @@ import * as Sharing from 'expo-sharing';
 import * as Crypto from 'expo-crypto';
 import {
   savePdfExportRecord, markPdfExportRecorded, getPendingPdfExportRecords,
-} from '../../localDatabase';
-import { recordPdfExport } from '../../sessionTracking';
+} from '../storage/localDatabase';
+import { recordPdfExport } from '../tracking/sessionTracking';
 
 function escapeHtml(value) {
   return String(value ?? '')

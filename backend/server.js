@@ -1,6 +1,6 @@
-import { db, getDatabaseStatus } from './database.js';
-import { loadConfig } from './config.js';
-import { createApp } from './app.js';
+import { db, getDatabaseStatus } from './src/db/database.js';
+import { loadConfig } from './src/config.js';
+import { createApp } from './src/app.js';
 
 const config = loadConfig();
 const app = createApp({ db, config, getDatabaseStatus });

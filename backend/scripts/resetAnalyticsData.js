@@ -12,7 +12,7 @@
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { applyCoreSchema, applyAuthSchema } from '../schema.js';
+import { applyCoreSchema, applyAuthSchema } from '../src/db/schema.js';
 
 export function resetAnalyticsDatabase(
   db,
