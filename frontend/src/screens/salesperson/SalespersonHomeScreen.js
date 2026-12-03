@@ -22,12 +22,16 @@ export function SalespersonHomeScreen({
       getRecentProducts(user.user_id, 5).catch(() => []),
       getPdfExportHistory(user.user_id, 3).catch(() => []),
     ]);
-    const mapped = recentRows
-      .map((row) => {
-        const product = getProductById(row.product_id);
-        return product ? { ...product, lastViewedAt: row.last_viewed_at } : null;
-      })
-      .filter(Boolean);
+    // Deduplicate by canonical product.id so legacy IDs (e.g. BP-51C -> BP-15C)
+    // collapse into a single "Recently viewed" entry keeping the most recent view.
+    const seenIds = new Set();
+    const mapped = [];
+    for (const row of recentRows) {
+      const product = getProductById(row.product_id);
+      if (!product || seenIds.has(product.id)) continue;
+      seenIds.add(product.id);
+      mapped.push({ ...product, lastViewedAt: row.last_viewed_at });
+    }
     setRecentProducts(mapped);
     setRecentQuotes(quotes);
   }, [user?.user_id]);
