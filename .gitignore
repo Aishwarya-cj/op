@@ -1,0 +1,111 @@
+# ==========================================
+# DEPENDENCIES
+# ==========================================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# ==========================================
+# ENVIRONMENT VARIABLES & SECRETS
+# ==========================================
+.env
+.env.*
+!.env.example
+!.env.sample
+
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+!frontend/android/app/debug.keystore
+
+# ==========================================
+# EXPO / REACT NATIVE
+# ==========================================
+.expo/
+.expo-shared/
+web-build/
+dist/
+coverage/
+.turbo/
+
+# ==========================================
+# ANDROID BUILD & GRADLE ARTIFACTS
+# ==========================================
+.gradle/
+.kotlin/
+frontend/android/.gradle/
+frontend/android/.kotlin/
+frontend/android/build/
+frontend/android/app/build/
+frontend/android/app/.cxx/
+frontend/android/local.properties
+frontend/android/.idea/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# ==========================================
+# IOS BUILD ARTIFACTS
+# ==========================================
+frontend/ios/Pods/
+frontend/ios/build/
+frontend/ios/DerivedData/
+frontend/ios/*.xcworkspace/xcuserdata/
+
+# ==========================================
+# UNLINKED LOCAL NATIVE / MODEL ARTIFACTS
+# ==========================================
+frontend/models/sharp-ar/
+
+# ==========================================
+# SQLITE & BACKEND RUNTIME DATA
+# ==========================================
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+backend/data/
+backend/uploads/
+backend/logs/
+
+# ==========================================
+# LOGS, TEMP & BACKUP FILES
+# ==========================================
+logs/
+*.log
+frontend/sharp-sync-log.txt
+tmp/
+temp/
+.cache/
+*.tmp
+*.bak
+*.backup
+*.old
+*.orig
+
+# ==========================================
+# CLOUDFLARE TUNNEL
+# ==========================================
+.cloudflared/
+cloudflared/
+cert.pem
+credentials.json
+
+# ==========================================
+# OS & EDITORS
+# ==========================================
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
