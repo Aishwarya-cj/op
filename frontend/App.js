@@ -377,14 +377,13 @@ export default function App() {
 
   if (!session) {
     return (
-      <SafeAreaView style={[styles.safe, { paddingTop: topPadding }]}>
-        <StatusBar style="dark" />
+      <View style={styles.loginWrap}>
         <LoginScreen
           onSignedIn={handleSignedIn}
           notice={authNotice}
           isOffline={isOffline}
         />
-      </SafeAreaView>
+      </View>
     );
   }
 
@@ -473,6 +472,8 @@ export default function App() {
           ) : salesTab === 'products' ? (
             <CatalogueScreen
               initialQuery={catalogueQuery}
+              onBack={() => setSalesTab('home')}
+              onOpenProfile={() => setSalesTab('profile')}
               onOpenProduct={(id) => setActiveProductId(id)}
             />
           ) : salesTab === 'quotes' ? (
@@ -492,32 +493,34 @@ export default function App() {
           )}
         </View>
 
-        <View style={styles.tabBar} accessibilityRole="tablist">
-          {SALESPERSON_TABS.map(({ key, label, Icon }) => {
-            const active = salesTab === key && !activeProductId && !configuringProductId && !viewing3D;
-            const color = active ? COLORS.accent : COLORS.textMuted;
-            return (
-              <Pressable
-                key={key}
-                onPress={() => {
-                  setViewing3D(null);
-                  setConfiguringProductId(null);
-                  setActiveProductId(null);
-                  setSalesTab(key);
-                }}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                accessibilityLabel={label}
-                style={styles.tabItem}
-              >
-                <Icon color={color} size={20} />
-                <Text style={[styles.tabLabel, active && styles.tabLabelActive]} numberOfLines={1}>
-                  {label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        {!configuringProductId && !viewing3D && (
+          <View style={styles.tabBar} accessibilityRole="tablist">
+            {SALESPERSON_TABS.map(({ key, label, Icon }) => {
+              const active = salesTab === key && !activeProductId;
+              const color = active ? COLORS.accent : COLORS.textMuted;
+              return (
+                <Pressable
+                  key={key}
+                  onPress={() => {
+                    setViewing3D(null);
+                    setConfiguringProductId(null);
+                    setActiveProductId(null);
+                    setSalesTab(key);
+                  }}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={label}
+                  style={styles.tabItem}
+                >
+                  <Icon color={color} size={20} />
+                  <Text style={[styles.tabLabel, active && styles.tabLabelActive]} numberOfLines={1}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
       </SafeAreaView>
     );
   }
@@ -629,7 +632,8 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.bg },
+  safe: { flex: 1, backgroundColor: '#FAF8F6' },
+  loginWrap: { flex: 1, backgroundColor: '#FFFFFF' },
   adminSafe: { flex: 1, backgroundColor: DASH.pageBg },
   body: { flex: 1 },
   bootWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: SPACING.xl },

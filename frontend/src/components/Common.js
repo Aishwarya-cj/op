@@ -2,6 +2,74 @@ import React from 'react';
 import { View, Text, Image, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
 import { COLORS, RADIUS, SPACING } from '../theme';
 import { getProductImage } from '../data/productImages';
+import { BackChevronIcon, BellIcon, PeopleIcon } from './Icons';
+
+// Exact brand wordmark from the Stitch mobile references:
+// "asia" (crimson bold) + "business" (dark bold) + "solutions" (grey regular)
+export function BrandWordmark({ size = 13.5 }) {
+  return (
+    <View style={styles.brandWrap}>
+      <Text style={[styles.brandAsia, { fontSize: size }]}>asia</Text>
+      <Text style={[styles.brandBusiness, { fontSize: size }]}> business</Text>
+      <Text style={[styles.brandSolutions, { fontSize: size }]}> solutions</Text>
+    </View>
+  );
+}
+
+// Exact Stitch reference header for Catalogue & Configure Product screens:
+// Left circular back button, centered "asia business solutions" wordmark,
+// Right circular Notification Bell (with optional red dot) & Profile icon buttons.
+export function SalesHeader({
+  onBack,
+  backLabel = 'Back',
+  onPressNotifications,
+  hasNotificationDot = true,
+  onPressProfile,
+  style,
+}) {
+  return (
+    <View style={[styles.salesHeader, style]}>
+      <View style={styles.salesHeaderLeft}>
+        {onBack ? (
+          <Pressable
+            onPress={onBack}
+            accessibilityRole="button"
+            accessibilityLabel={backLabel}
+            hitSlop={8}
+            style={({ pressed }) => [styles.circleBtn, pressed && styles.pressed]}
+          >
+            <BackChevronIcon color="#1F2937" size={16} />
+          </Pressable>
+        ) : (
+          <View style={styles.circleSpacer} />
+        )}
+      </View>
+
+      <BrandWordmark size={13.5} />
+
+      <View style={styles.salesHeaderRight}>
+        <Pressable
+          onPress={onPressNotifications}
+          accessibilityRole="button"
+          accessibilityLabel="Notifications and offline downloads"
+          hitSlop={6}
+          style={({ pressed }) => [styles.circleBtn, pressed && styles.pressed]}
+        >
+          <BellIcon color="#1F2937" size={17} hasDot={hasNotificationDot} />
+        </Pressable>
+        <Pressable
+          onPress={onPressProfile}
+          accessibilityRole="button"
+          accessibilityLabel="Open profile"
+          hitSlop={6}
+          style={({ pressed }) => [styles.circleBtn, pressed && styles.pressed]}
+        >
+          <PeopleIcon color="#1F2937" size={17} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
 
 // Shared compact mobile top header matching the Stitch reference:
 // optional circular back button, centered SHARP branding, optional right actions.
@@ -242,6 +310,63 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: COLORS.text,
+  },
+  brandAsia: {
+    fontWeight: '900',
+    color: '#D91632',
+    letterSpacing: -0.2,
+  },
+  brandBusiness: {
+    fontWeight: '800',
+    color: '#111827',
+    letterSpacing: -0.2,
+  },
+  brandSolutions: {
+    fontWeight: '400',
+    color: '#6B7280',
+    letterSpacing: -0.1,
+  },
+  salesHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 12,
+    backgroundColor: '#FAF8F6',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F0EDE9',
+  },
+  salesHeaderLeft: {
+    width: 82,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  salesHeaderRight: {
+    width: 82,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  circleSpacer: {
+    width: 36,
+    height: 36,
+  },
+  circleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#ECE9E5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#111827',
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
   },
   // Reusable MFP vector illustration
   mfpRoot: {

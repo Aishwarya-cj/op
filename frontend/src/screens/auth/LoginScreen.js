@@ -1,38 +1,32 @@
 import React, { useState } from 'react';
 import {
-  View, Text, TextInput, Pressable, ActivityIndicator, KeyboardAvoidingView,
-  ScrollView, Platform, StyleSheet,
+  View, Text, TextInput, Image, Pressable, ActivityIndicator, KeyboardAvoidingView,
+  ScrollView, Platform, Alert, StatusBar as RNStatusBar, StyleSheet,
 } from 'react-native';
-import { COLORS, RADIUS, SPACING } from '../../theme';
-import { Banner, MfpIllustration } from '../../components/Common';
+import { StatusBar } from 'expo-status-bar';
+import { COLORS, RADIUS } from '../../theme';
+import { Banner, BrandWordmark } from '../../components/Common';
+import { IdBadgeIcon, LockIcon, EyeIcon } from '../../components/Icons';
+import { getProductImage } from '../../data/productImages';
 import { authApi } from '../../services/apiClient';
-
-const DEMO_ADMIN_EMAIL = 'admin@sharp.demo';
-const DEMO_ADMIN_PASS = 'Admin@123';
-const DEMO_SALES_EMAIL = 'aarav.mehta@sharp.demo';
-const DEMO_SALES_PASS = 'Sales@123';
 
 export function LoginScreen({ onSignedIn, notice, isOffline }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
   const [fieldError, setFieldError] = useState('');
   const [authError, setAuthError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  function fillDemo(nextEmail, nextPass) {
-    setEmail(nextEmail);
-    setPassword(nextPass);
-    setFieldError('');
-    setAuthError('');
-  }
+  const topInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
 
   async function handleSignIn() {
     setFieldError('');
     setAuthError('');
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setFieldError('Enter a valid email address.');
+      setFieldError('Enter a valid employee email address.');
       return;
     }
     if (!password) {
@@ -66,13 +60,15 @@ export function LoginScreen({ onSignedIn, notice, isOffline }) {
       style={styles.flex}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      <StatusBar style="light" />
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
+        bounces={false}
       >
-        {/* Crimson Hero Header matching Stitch Reference */}
-        <View style={styles.heroHeader}>
+        {/* Top Crimson Rounded Header matching Reference 1 */}
+        <View style={[styles.heroHeader, { paddingTop: topInset + 18 }]}>
           <View style={styles.welcomePill}>
             <View style={styles.welcomeDot} />
             <Text style={styles.welcomePillText}>WELCOME BACK</Text>
@@ -80,23 +76,23 @@ export function LoginScreen({ onSignedIn, notice, isOffline }) {
           <Text style={styles.heroTitle}>EMPLOYEE LOGIN</Text>
         </View>
 
+        {/* Main White Body */}
         <View style={styles.body}>
-          {/* Centered Brand + MFP Illustration + Capability Pills */}
-          <View style={styles.brandSection}>
-            <View style={styles.brandLine}>
-              <Text style={styles.brandRed}>SHARP</Text>
-              <Text style={styles.brandDark}> digital catalogue</Text>
-            </View>
+          <View style={styles.brandBlock}>
+            <BrandWordmark size={14.5} />
             <Text style={styles.tagline}>SMART SOLUTIONS</Text>
 
-            <View style={styles.illustrationWrap}>
-              <MfpIllustration scale={1.65} productKey="cover" />
-            </View>
+            <Image
+              source={getProductImage('cover')}
+              style={styles.heroImage}
+              resizeMode="contain"
+              accessibilityLabel="Sharp BP-15C multifunction printer"
+            />
 
             <View style={styles.featurePills}>
-              {['AR Viewer', '3D Catalogue', 'Configurator'].map((label) => (
+              {['AR Viewer', 'Product Catalog', 'Configurator'].map((label) => (
                 <View key={label} style={styles.featurePill}>
-                  <View style={styles.featureDot} />
+                  <Text style={styles.featureStar}>★</Text>
                   <Text style={styles.featurePillText}>{label}</Text>
                 </View>
               ))}
@@ -107,7 +103,7 @@ export function LoginScreen({ onSignedIn, notice, isOffline }) {
             <Banner
               tone="warning"
               title="Offline"
-              message="Connect to the network to sign in. Previously authenticated salespersons can continue offline until their session expires."
+              message="Connect to the network to sign in."
             />
           )}
 
@@ -119,65 +115,91 @@ export function LoginScreen({ onSignedIn, notice, isOffline }) {
             <Banner tone="error" title="Sign-in failed" message={authError} />
           )}
 
-          {/* Login Form Card */}
-          <View style={styles.formCard}>
-            <Text style={styles.label}>EMPLOYEE EMAIL</Text>
-            <TextInput
-              value={email}
-              onChangeText={(text) => { setEmail(text); if (fieldError) setFieldError(''); }}
-              placeholder="Enter your employee email"
-              placeholderTextColor={COLORS.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="email-address"
-              textContentType="emailAddress"
-              autoComplete="email"
-              editable={!submitting}
-              returnKeyType="next"
-              accessibilityLabel="Email address"
-              style={styles.input}
-            />
+          {/* Direct Form Inputs (no outer card, matching Reference 1) */}
+          <View style={styles.formBlock}>
+            <Text style={styles.label}>EMPLOYEE ID</Text>
+            <View style={styles.inputBox}>
+              <IdBadgeIcon color="#D91632" size={18} />
+              <TextInput
+                value={email}
+                onChangeText={(text) => { setEmail(text); if (fieldError) setFieldError(''); }}
+                placeholder="Enter your employee ID"
+                placeholderTextColor="#9CA3AF"
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="email-address"
+                textContentType="emailAddress"
+                autoComplete="email"
+                editable={!submitting}
+                returnKeyType="next"
+                accessibilityLabel="Employee ID or email"
+                style={styles.input}
+              />
+            </View>
 
             <View style={styles.passwordHeader}>
               <Text style={styles.label}>PASSWORD</Text>
+              <Pressable
+                onPress={() => Alert.alert('Forgot Password', 'Please contact IT Support to reset your employee password.')}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Forgot password"
+              >
+                <Text style={styles.forgotText}>Forgot password?</Text>
+              </Pressable>
+            </View>
+            <View style={styles.inputBox}>
+              <LockIcon color="#D91632" size={18} />
+              <TextInput
+                value={password}
+                onChangeText={(text) => { setPassword(text); if (fieldError) setFieldError(''); }}
+                placeholder="Enter your password"
+                placeholderTextColor="#9CA3AF"
+                secureTextEntry={!showPassword}
+                autoCapitalize="none"
+                autoCorrect={false}
+                textContentType="password"
+                autoComplete="password"
+                editable={!submitting}
+                returnKeyType="done"
+                onSubmitEditing={handleSignIn}
+                accessibilityLabel="Password"
+                style={styles.input}
+              />
               <Pressable
                 onPress={() => setShowPassword((prev) => !prev)}
                 hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
               >
-                <Text style={styles.toggleText}>{showPassword ? 'Hide' : 'Show'}</Text>
+                <EyeIcon color="#9CA3AF" size={18} hidden={showPassword} />
               </Pressable>
             </View>
-            <TextInput
-              value={password}
-              onChangeText={(text) => { setPassword(text); if (fieldError) setFieldError(''); }}
-              placeholder="Enter your password"
-              placeholderTextColor={COLORS.textMuted}
-              secureTextEntry={!showPassword}
-              autoCapitalize="none"
-              autoCorrect={false}
-              textContentType="password"
-              autoComplete="password"
-              editable={!submitting}
-              returnKeyType="done"
-              onSubmitEditing={handleSignIn}
-              accessibilityLabel="Password"
-              style={styles.input}
-            />
 
             {!!fieldError && (
               <Text style={styles.fieldError} accessibilityRole="alert">{fieldError}</Text>
             )}
 
             <Pressable
+              onPress={() => setRememberMe((prev) => !prev)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: rememberMe }}
+              style={styles.rememberRow}
+            >
+              <View style={[styles.checkbox, rememberMe && styles.checkboxChecked]}>
+                {rememberMe && <Text style={styles.checkboxMark}>✓</Text>}
+              </View>
+              <Text style={styles.rememberText}>Remember me</Text>
+            </Pressable>
+
+            <Pressable
               onPress={handleSignIn}
               disabled={submitting}
               accessibilityRole="button"
-              accessibilityLabel="Sign in"
+              accessibilityLabel="Login"
               accessibilityState={{ disabled: submitting, busy: submitting }}
               style={({ pressed }) => [
-                styles.primaryBtn,
+                styles.loginBtn,
                 submitting && styles.disabledBtn,
                 pressed && !submitting && styles.pressed,
               ]}
@@ -185,38 +207,26 @@ export function LoginScreen({ onSignedIn, notice, isOffline }) {
               {submitting ? (
                 <ActivityIndicator color="#FFFFFF" size="small" />
               ) : (
-                <Text style={styles.primaryBtnText}>LOGIN  →</Text>
+                <Text style={styles.loginBtnText}>LOGIN  →</Text>
               )}
             </Pressable>
-
-            <View style={styles.demoWrap}>
-              <Text style={styles.demoTitle}>QUICK DEMO CREDENTIALS</Text>
-              <View style={styles.demoRow}>
-                <Pressable
-                  onPress={() => fillDemo(DEMO_SALES_EMAIL, DEMO_SALES_PASS)}
-                  disabled={submitting}
-                  accessibilityRole="button"
-                  accessibilityLabel="Fill demo salesperson credentials"
-                  style={({ pressed }) => [styles.demoBtn, pressed && styles.pressed]}
-                >
-                  <Text style={styles.demoBtnText}>Salesperson</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => fillDemo(DEMO_ADMIN_EMAIL, DEMO_ADMIN_PASS)}
-                  disabled={submitting}
-                  accessibilityRole="button"
-                  accessibilityLabel="Fill demo admin credentials"
-                  style={({ pressed }) => [styles.demoBtn, pressed && styles.pressed]}
-                >
-                  <Text style={styles.demoBtnText}>Demo Admin</Text>
-                </Pressable>
-              </View>
-            </View>
           </View>
 
-          <Text style={styles.footerText}>
-            Sharp Digital Product Catalogue · Role & country loaded from server
-          </Text>
+          {/* Footer matching Reference 1 */}
+          <View style={styles.footer}>
+            <View style={styles.supportRow}>
+              <Text style={styles.supportMuted}>Need access? </Text>
+              <Pressable
+                onPress={() => Alert.alert('IT Support', 'Please contact your Asia Business Solutions IT administrator for account access.')}
+                hitSlop={6}
+              >
+                <Text style={styles.supportLink}>Contact IT Support</Text>
+              </Pressable>
+            </View>
+            <Text style={styles.copyright}>
+              © 2026 asiabusinesssolutions. All Rights Reserved.
+            </Text>
+          </View>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -224,193 +234,219 @@ export function LoginScreen({ onSignedIn, notice, isOffline }) {
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: COLORS.bg },
-  scrollContent: { flexGrow: 1, paddingBottom: SPACING.xxl },
+  flex: { flex: 1, backgroundColor: '#FFFFFF' },
+  scrollContent: { flexGrow: 1, backgroundColor: '#FFFFFF' },
   heroHeader: {
-    backgroundColor: COLORS.accent,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
-    paddingTop: 22,
+    backgroundColor: '#D61430',
+    borderBottomLeftRadius: 30,
+    borderBottomRightRadius: 30,
     paddingBottom: 24,
-    paddingHorizontal: SPACING.xl,
+    paddingHorizontal: 20,
     alignItems: 'center',
+    shadowColor: '#8A0B1E',
+    shadowOpacity: 0.22,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 6,
   },
   welcomePill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    paddingHorizontal: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.34)',
+    paddingHorizontal: 14,
     paddingVertical: 5,
     borderRadius: RADIUS.pill,
-    marginBottom: 10,
+    marginBottom: 12,
   },
   welcomeDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FCA5A5',
   },
   welcomePillText: {
     color: '#FFFFFF',
     fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1,
+    fontWeight: '700',
+    letterSpacing: 0.9,
   },
   heroTitle: {
     color: '#FFFFFF',
     fontSize: 22,
     fontWeight: '900',
-    letterSpacing: 0.8,
+    letterSpacing: 0.3,
   },
   body: {
-    paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.lg,
+    flex: 1,
+    paddingHorizontal: 22,
+    paddingTop: 18,
+    paddingBottom: 22,
+    justifyContent: 'space-between',
   },
-  brandSection: {
+  brandBlock: {
     alignItems: 'center',
-    marginBottom: SPACING.md,
-  },
-  brandLine: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-  },
-  brandRed: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: COLORS.accent,
-    letterSpacing: 0.6,
-  },
-  brandDark: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: COLORS.text,
   },
   tagline: {
-    fontSize: 16,
+    fontSize: 20,
     fontWeight: '900',
-    color: COLORS.accent,
-    letterSpacing: 0.8,
-    marginTop: 4,
+    color: '#D91632',
+    letterSpacing: 0.4,
+    marginTop: 8,
   },
-  illustrationWrap: {
-    height: 136,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 8,
+  heroImage: {
+    width: 220,
+    height: 158,
+    marginTop: 8,
+    marginBottom: 8,
   },
   featurePills: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     justifyContent: 'center',
+    flexWrap: 'wrap',
     gap: 8,
-    marginTop: 2,
+    marginBottom: 14,
   },
   featurePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: COLORS.surface,
+    gap: 4,
+    backgroundColor: '#F7F7F8',
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: '#ECECEF',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: RADIUS.pill,
   },
-  featureDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-    backgroundColor: COLORS.accent,
+  featureStar: {
+    fontSize: 10,
+    color: '#E31837',
   },
   featurePillText: {
     fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
+    fontWeight: '600',
+    color: '#374151',
   },
-  formCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: SPACING.lg,
-    shadowColor: '#111827',
-    shadowOpacity: 0.04,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 1,
+  formBlock: {
+    marginTop: 4,
   },
   label: {
     fontSize: 11,
     fontWeight: '800',
-    color: COLORS.textSecondary,
-    letterSpacing: 0.7,
+    color: '#4B5563',
+    letterSpacing: 0.4,
     marginBottom: 6,
   },
   passwordHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: SPACING.md,
+    marginTop: 14,
     marginBottom: 6,
   },
-  toggleText: { fontSize: 12, fontWeight: '700', color: COLORS.accent },
-  input: {
+  forgotText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#D91632',
+  },
+  inputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    height: 48,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.md,
+    borderColor: '#E2E5EA',
+    borderRadius: 12,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+  },
+  input: {
+    flex: 1,
     fontSize: 14,
     color: COLORS.text,
-    backgroundColor: COLORS.bg,
+    paddingVertical: 0,
   },
-  fieldError: { marginTop: SPACING.sm, fontSize: 12, color: COLORS.danger, fontWeight: '600' },
-  primaryBtn: {
-    marginTop: SPACING.lg,
-    backgroundColor: COLORS.accent,
-    borderRadius: RADIUS.pill,
-    minHeight: 48,
+  fieldError: {
+    marginTop: 6,
+    fontSize: 12,
+    color: '#D91632',
+    fontWeight: '600',
+  },
+  rememberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 14,
+    alignSelf: 'flex-start',
+  },
+  checkbox: {
+    width: 18,
+    height: 18,
+    borderRadius: 4,
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  checkboxChecked: {
+    backgroundColor: '#0D9488',
+    borderColor: '#0D9488',
+  },
+  checkboxMark: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '900',
+    lineHeight: 13,
+  },
+  rememberText: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: '#4B5563',
+  },
+  loginBtn: {
+    marginTop: 18,
+    height: 50,
+    borderRadius: 12,
+    backgroundColor: '#ED1C3A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#D91632',
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
   },
   disabledBtn: { opacity: 0.7 },
-  primaryBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800', letterSpacing: 0.7 },
-  demoWrap: {
-    marginTop: SPACING.md,
-    paddingTop: SPACING.md,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    alignItems: 'center',
-  },
-  demoTitle: {
-    fontSize: 10,
+  loginBtnText: {
+    color: '#FFFFFF',
+    fontSize: 15,
     fontWeight: '800',
-    color: COLORS.textMuted,
-    letterSpacing: 0.7,
-    marginBottom: 8,
+    letterSpacing: 0.5,
   },
-  demoRow: {
-    flexDirection: 'row',
-    gap: 10,
-    width: '100%',
-  },
-  demoBtn: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: RADIUS.pill,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    backgroundColor: COLORS.bg,
+  footer: {
     alignItems: 'center',
-    justifyContent: 'center',
+    paddingTop: 22,
   },
-  demoBtnText: { fontSize: 12, fontWeight: '700', color: COLORS.text },
-  footerText: {
-    marginTop: SPACING.md,
-    fontSize: 11,
-    color: COLORS.textMuted,
-    textAlign: 'center',
+  supportRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
-  pressed: { opacity: 0.75 },
+  supportMuted: {
+    fontSize: 12,
+    color: '#6B7280',
+  },
+  supportLink: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#D91632',
+  },
+  copyright: {
+    fontSize: 10,
+    color: '#9CA3AF',
+    marginTop: 5,
+  },
+  pressed: { opacity: 0.8 },
 });

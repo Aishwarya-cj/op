@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, Image, ScrollView, Pressable, ActivityIndicator, BackHandler, AppState, StyleSheet,
+  View, Text, Image, ScrollView, Pressable, ActivityIndicator, BackHandler, AppState,
+  Modal, Alert, useWindowDimensions, StyleSheet,
 } from 'react-native';
 import { getProductById } from '../../data/catalogue';
 import { getProductImage } from '../../data/productImages';
@@ -10,72 +11,30 @@ import {
 import { generateConfigurationPdf, sharePdfFile } from '../../services/pdfExportService';
 import { launchNativeAr } from '../../services/nativeArBridge';
 import {
-  getSeriesOfflineStatus, downloadSeriesForeground,
+  getSeriesOfflineStatus, downloadSeriesForeground, deleteSeriesModels,
 } from '../../models/modelManager';
 import { Live3DPreview } from '../../components/Live3DPreview';
-import { PeopleIcon, QuoteIcon } from '../../components/Icons';
+import { SalesHeader } from '../../components/Common';
+import { Cube3DIcon, ArGogglesIcon, ExpandCornersIcon } from '../../components/Icons';
 
 const UI = {
-  bg: '#F7F6F5',
+  bg: '#FAF8F6',
   card: '#FFFFFF',
-  border: '#E9E7E4',
-  borderStrong: '#DCD9D5',
-  text: '#151922',
+  border: '#ECE9E5',
+  borderStrong: '#E2DFDA',
+  text: '#111827',
   textSub: '#6B7280',
-  textMuted: '#8E95A2',
-  red: '#DC1E35',
-  redDark: '#B91429',
-  redSoft: '#FDECEF',
-  redBorder: '#F7C6CE',
+  textMuted: '#9CA3AF',
+  red: '#D91632',
+  redBright: '#E61938',
+  redSoft: '#FDF0F1',
+  redBorder: '#F6CFD4',
   greenBg: '#EAF7EF',
   greenText: '#147A3C',
   amberBg: '#FEF5E7',
   amberText: '#A86407',
-  thumbBg: '#F4F3F1',
+  thumbBg: '#F8F7F6',
 };
-
-// Real bundled 2D transparent PNG thumbnails for the BP-15C base printer and 3 accessories.
-function ModuleThumbnail({ type }) {
-  return (
-    <Image
-      source={getProductImage(type)}
-      style={styles.thumbImage}
-      resizeMode="contain"
-    />
-  );
-}
-
-function ExpandIcon({ color = UI.text }) {
-  return (
-    <View style={styles.expandBox}>
-      <View style={[styles.expandCorner, styles.ecTL, { borderColor: color }]} />
-      <View style={[styles.expandCorner, styles.ecTR, { borderColor: color }]} />
-      <View style={[styles.expandCorner, styles.ecBL, { borderColor: color }]} />
-      <View style={[styles.expandCorner, styles.ecBR, { borderColor: color }]} />
-    </View>
-  );
-}
-
-function Cube3DIcon({ color = UI.text }) {
-  return (
-    <View style={styles.cubeWrap}>
-      <View style={[styles.cubeOuter, { borderColor: color }]} />
-      <View style={[styles.cubeInner, { borderColor: color }]} />
-    </View>
-  );
-}
-
-function ArFrameIcon({ color = '#FFFFFF' }) {
-  return (
-    <View style={styles.arWrap}>
-      <View style={[styles.expandCorner, styles.ecTL, { borderColor: color }]} />
-      <View style={[styles.expandCorner, styles.ecTR, { borderColor: color }]} />
-      <View style={[styles.expandCorner, styles.ecBL, { borderColor: color }]} />
-      <View style={[styles.expandCorner, styles.ecBR, { borderColor: color }]} />
-      <View style={[styles.arDot, { backgroundColor: color }]} />
-    </View>
-  );
-}
 
 function formatMm(mm) {
   if (!Number.isFinite(mm) || mm <= 0) return '';
@@ -90,6 +49,7 @@ export function ProductConfigScreen({
   onOpenQuotes,
   onOpenProfile,
 }) {
+  const { height: windowHeight } = useWindowDimensions();
   const product = getProductById(productId);
   const [selectedIds, setSelectedIds] = useState([]);
   const [activeCategory, setActiveCategory] = useState('All Modules');
@@ -99,6 +59,7 @@ export function ProductConfigScreen({
   // Offline model download & status state
   const [offlineStatus, setOfflineStatus] = useState(null);
   const [downloading, setDownloading] = useState(false);
+  const [deletingModels, setDeletingModels] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(null);
   const [previewReloadKey, setPreviewReloadKey] = useState(0);
 
@@ -109,10 +70,10 @@ export function ProductConfigScreen({
     dimensionsMm: null,
   });
 
-  // Action feedback (AR missing files, PDF ready, download paused/complete)
+  // Action feedback & notification/actions sheet (opened from header Bell)
   const [launchingAr, setLaunchingAr] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
-  const [lastExport, setLastExport] = useState(null);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [banner, setBanner] = useState(null); // { tone, text, actionLabel, onAction }
 
   const closedRef = useRef(false);
@@ -138,7 +99,6 @@ export function ProductConfigScreen({
   }, [product]);
 
   // Open configuration tracking ONCE on mount and close cleanly on exit/unmount.
-  // Screen redraws never record extra actions.
   useEffect(() => {
     mountedRef.current = true;
     if (!product || !user?.user_id) {
@@ -174,8 +134,7 @@ export function ProductConfigScreen({
     };
   }, [product, user?.user_id, cancelActiveDownload]);
 
-  // Foreground-only download guard: cancel transfer if app leaves foreground;
-  // recheck disk status when returning to foreground.
+  // Foreground-only download guard: cancel transfer if app leaves foreground.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active') {
@@ -216,12 +175,12 @@ export function ProductConfigScreen({
   const categories = useMemo(() => {
     if (!product) return ['All Modules'];
     const accCats = Array.from(new Set(product.accessories.map((a) => a.category).filter(Boolean)));
-    return ['All Modules', 'Base Model', ...accCats];
+    return ['Base Models', ...accCats, 'All Modules'];
   }, [product]);
 
   const visibleModules = useMemo(() => {
     if (!product) return [];
-    if (activeCategory === 'Base Model') {
+    if (activeCategory === 'Base Models') {
       return [
         {
           id: 'base',
@@ -255,6 +214,7 @@ export function ProductConfigScreen({
 
   async function handleDownloadAll() {
     if (downloading || isReadyOffline) return;
+    setNotifOpen(false);
     const controller = new AbortController();
     downloadAbortRef.current = controller;
     setDownloading(true);
@@ -288,7 +248,7 @@ export function ProductConfigScreen({
       if (error?.code === 'cancelled' || controller.signal.aborted) {
         setBanner({
           tone: 'warning',
-          text: 'Download stopped. Any completed files were kept on this device.',
+          text: 'Download stopped. Any completed files were kept.',
         });
       } else {
         setBanner({
@@ -305,13 +265,40 @@ export function ProductConfigScreen({
     }
   }
 
+  function handleDeleteModels() {
+    if (downloading || deletingModels) return;
+    Alert.alert(
+      `Delete ${product.id} models?`,
+      `This removes downloaded 3D & AR files for ${product.id} from this device.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setDeletingModels(true);
+            setNotifOpen(false);
+            try {
+              const status = await deleteSeriesModels(product.id);
+              if (mountedRef.current) {
+                setOfflineStatus(status);
+                setBanner({ tone: 'info', text: `Deleted local ${product.id} model files.` });
+              }
+            } finally {
+              if (mountedRef.current) setDeletingModels(false);
+            }
+          },
+        },
+      ]
+    );
+  }
+
   async function toggleAccessory(accessory) {
     if (accessory.isBase || busyId) return;
     setBusyId(accessory.id);
     setBanner(null);
     const nextSelected = !selectedIds.includes(accessory.id);
     try {
-      // Persist selection & analytics event atomically in SQLite BEFORE updating UI.
       await setAccessorySelected(accessory.id, nextSelected, product.id);
       const refreshed = await getConfigurationSelection(product.id, user.user_id);
       if (mountedRef.current) setSelectedIds(refreshed);
@@ -356,6 +343,7 @@ export function ProductConfigScreen({
   async function handleGeneratePdf() {
     if (generatingPdf) return;
     setGeneratingPdf(true);
+    setNotifOpen(false);
     setBanner(null);
     try {
       const result = await generateConfigurationPdf({
@@ -364,7 +352,6 @@ export function ProductConfigScreen({
         salesperson: user,
       });
       if (!mountedRef.current) return;
-      setLastExport(result);
       setBanner({
         tone: 'success',
         text: `PDF summary ${result.referenceCode} saved.`,
@@ -387,57 +374,18 @@ export function ProductConfigScreen({
     : 0;
 
   const dims = previewMeta.status === 'ready' ? previewMeta.dimensionsMm : null;
-  const renderPillLabel = previewMeta.sourceSummary === 'local'
-    ? 'OFFLINE 3D RENDER'
-    : 'LIVE 3D RENDER';
+  const previewHeight = Math.max(255, Math.min(345, Math.round(windowHeight * 0.39)));
 
   return (
     <View style={styles.screen}>
-      {/* Compact Header */}
-      <View style={styles.header}>
-        <Pressable
-          onPress={handleBack}
-          accessibilityRole="button"
-          accessibilityLabel="Back to product details"
-          hitSlop={8}
-          style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-        >
-          <Text style={styles.backChevron}>‹</Text>
-        </Pressable>
-
-        <View style={styles.brandWrap}>
-          <Text style={styles.brandRed}>SHARP</Text>
-          <Text style={styles.brandDark}> catalogue</Text>
-        </View>
-
-        <View style={styles.headerRight}>
-          <Pressable
-            onPress={handleGeneratePdf}
-            disabled={generatingPdf}
-            accessibilityRole="button"
-            accessibilityLabel="Export PDF configuration summary"
-            hitSlop={6}
-            style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-          >
-            {generatingPdf ? (
-              <ActivityIndicator size="small" color={UI.red} />
-            ) : (
-              <QuoteIcon color={UI.text} size={17} />
-            )}
-          </Pressable>
-          {onOpenProfile && (
-            <Pressable
-              onPress={() => void closeAndNavigate(onOpenProfile)}
-              accessibilityRole="button"
-              accessibilityLabel="Open profile"
-              hitSlop={6}
-              style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-            >
-              <PeopleIcon color={UI.text} size={17} />
-            </Pressable>
-          )}
-        </View>
-      </View>
+      {/* Exact Reference 3 Header: Back + asia business solutions + Notification Bell + Profile */}
+      <SalesHeader
+        onBack={handleBack}
+        backLabel="Back to product details"
+        onPressNotifications={() => setNotifOpen(true)}
+        hasNotificationDot={!isReadyOffline}
+        onPressProfile={() => void closeAndNavigate(onOpenProfile)}
+      />
 
       <ScrollView
         style={styles.scroll}
@@ -445,47 +393,44 @@ export function ProductConfigScreen({
         scrollEnabled={!touching3D}
         showsVerticalScrollIndicator={false}
       >
-        {/* Product Heading + Real Download Status / Download All Pill */}
-        <View style={styles.headingRow}>
-          <View style={styles.headingLeft}>
-            <Text style={styles.headingTitle}>
-              CONFIGURE <Text style={styles.headingTitleRed}>PRODUCT</Text>
-            </Text>
-            <Text style={styles.seriesSubtitle}>{product.name}</Text>
-          </View>
+        {/* Heading Row matching Reference 3 */}
+        <View style={styles.headingWrap}>
+          <Text style={styles.headingTitle}>
+            CONFIGURE <Text style={styles.headingTitleRed}>PRODUCT</Text>
+          </Text>
 
-          {isReadyOffline ? (
-            <View style={[styles.statusPill, { backgroundColor: UI.greenBg }]}>
-              <Text style={[styles.statusPillText, { color: UI.greenText }]}>Ready offline</Text>
-            </View>
-          ) : downloading ? (
-            <Pressable
-              onPress={cancelActiveDownload}
-              accessibilityRole="button"
-              accessibilityLabel="Cancel download"
-              style={({ pressed }) => [styles.statusPill, { backgroundColor: UI.amberBg }, pressed && styles.pressed]}
-            >
-              <Text style={[styles.statusPillText, { color: UI.amberText }]}>Cancel</Text>
-            </Pressable>
-          ) : (
-            <Pressable
-              onPress={handleDownloadAll}
-              accessibilityRole="button"
-              accessibilityLabel={`Download all ${product.id} models`}
-              style={({ pressed }) => [
-                styles.statusPill,
-                { backgroundColor: UI.redSoft, borderWidth: 1, borderColor: UI.redBorder },
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={[styles.statusPillText, { color: UI.red }]}>
-                {verifiedModelFiles > 0 ? `Download All (${verifiedModelFiles}/${totalModelFiles})` : 'Download All'}
-              </Text>
-            </Pressable>
-          )}
+          <View style={styles.modelRow}>
+            <Text style={styles.modelName}>{product.modelNumber}</Text>
+
+            {isReadyOffline ? (
+              <View style={styles.availPill}>
+                <Text style={styles.availPillText}>Ready Offline</Text>
+              </View>
+            ) : downloading ? (
+              <Pressable
+                onPress={cancelActiveDownload}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel download"
+                style={({ pressed }) => [styles.availPill, { backgroundColor: UI.amberBg, borderColor: '#F5D59C' }, pressed && styles.pressed]}
+              >
+                <Text style={[styles.availPillText, { color: UI.amberText }]}>Cancel</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={handleDownloadAll}
+                accessibilityRole="button"
+                accessibilityLabel={`Download all ${product.id} models`}
+                style={({ pressed }) => [styles.availPill, pressed && styles.pressed]}
+              >
+                <Text style={styles.availPillText}>
+                  {verifiedModelFiles > 0 ? `Download All (${verifiedModelFiles}/${totalModelFiles})` : 'Download All'}
+                </Text>
+              </Pressable>
+            )}
+          </View>
         </View>
 
-        {/* Inline Foreground Download Progress */}
+        {/* Inline Download Progress (shown only while actively downloading) */}
         {downloading && downloadProgress && (
           <View style={styles.progressCard}>
             <View style={styles.progressTop}>
@@ -498,7 +443,7 @@ export function ProductConfigScreen({
           </View>
         )}
 
-        {/* Inline Feedback Banner (AR missing models, PDF saved, errors) */}
+        {/* Inline Action Feedback Banner (only when needed) */}
         {!!banner && (
           <View
             style={[
@@ -522,7 +467,7 @@ export function ProductConfigScreen({
           </View>
         )}
 
-        {/* Horizontally Scrollable Category Pill Tabs */}
+        {/* Horizontally Scrollable Category Pill Tabs matching Reference 3 */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -550,8 +495,8 @@ export function ProductConfigScreen({
           })}
         </ScrollView>
 
-        {/* Large White Rounded Live 3D Preview Card */}
-        <View style={styles.previewCard}>
+        {/* Large White Rounded Live 3D Preview Card (Main Focus — No Hotspots) */}
+        <View style={[styles.previewCard, { height: previewHeight }]}>
           <Live3DPreview
             ref={previewRef}
             productId={product.id}
@@ -563,50 +508,51 @@ export function ProductConfigScreen({
             style={styles.previewCanvas}
           />
 
-          {/* Top-left LIVE 3D RENDER badge */}
+          {/* Top-left LIVE 3D RENDER pill */}
           <View style={styles.liveBadge} pointerEvents="none">
             <View style={styles.liveDot} />
-            <Text style={styles.liveBadgeText}>{renderPillLabel}</Text>
+            <Text style={styles.liveBadgeText}>LIVE 3D RENDER</Text>
           </View>
 
-          {/* Top-right Expand button -> Full-screen 3D View */}
+          {/* Top-right circular Expand button */}
           <Pressable
             onPress={handleOpenFull3D}
             accessibilityRole="button"
             accessibilityLabel="Expand 3D preview to full screen"
             style={({ pressed }) => [styles.expandBtn, pressed && styles.pressed]}
           >
-            <ExpandIcon color={UI.text} />
+            <ExpandCornersIcon color="#1F2937" size={14} />
           </Pressable>
 
-          {/* Accurate Dimension Guides (shown only when real GLB bounds are available) */}
+          {/* Accurate Dimension Guides (only when real GLB bounds are available) */}
           {dims && (
             <>
               <View style={styles.dimRight} pointerEvents="none">
+                <View style={styles.dimTickH} />
                 <View style={styles.dimVLine} />
-                <View style={styles.dimLabelPill}>
+                <View style={styles.dimHLabelWrap}>
                   <Text style={styles.dimText}>H: {formatMm(dims.height)}</Text>
                 </View>
                 <View style={styles.dimVLine} />
+                <View style={styles.dimTickH} />
               </View>
-              <View style={styles.dimBottom} pointerEvents="none">
-                <View style={styles.dimHLine} />
+              <View style={styles.dimBottomWrap} pointerEvents="none">
+                <View style={styles.dimBottomLineRow}>
+                  <View style={styles.dimTickV} />
+                  <View style={styles.dimHLine} />
+                  <View style={styles.dimTickV} />
+                </View>
                 <Text style={styles.dimText}>W: {formatMm(dims.width)}</Text>
-                <View style={styles.dimHLine} />
               </View>
             </>
           )}
         </View>
 
-        {/* Accessory Selector Section */}
+        {/* Accessory Selector matching Reference 3 */}
         <View style={styles.selectorHeader}>
-          <Text style={styles.selectorTitle}>
-            {activeCategory === 'Base Model' ? 'BASE MODEL' : 'SELECT EXPANSION MODULE'}
-          </Text>
-          <View style={styles.availPill}>
-            <Text style={styles.availPillText}>
-              {visibleModules.length} {activeCategory === 'Base Model' ? 'Included' : 'Available'}
-            </Text>
+          <Text style={styles.selectorTitle}>SELECT EXPANSION MODULE</Text>
+          <View style={styles.countPill}>
+            <Text style={styles.countPillText}>{visibleModules.length} Available</Text>
           </View>
         </View>
 
@@ -632,74 +578,112 @@ export function ProductConfigScreen({
                   pressed && !item.isBase && styles.pressed,
                 ]}
               >
-                {isSelected && (
-                  <View style={styles.selectedCheck}>
-                    <Text style={styles.selectedCheckText}>✓</Text>
-                  </View>
-                )}
                 <View style={[styles.thumbBox, isSelected && styles.thumbBoxSelected]}>
                   {isBusy ? (
                     <ActivityIndicator size="small" color={UI.red} />
                   ) : (
-                    <ModuleThumbnail type={item.isBase ? 'base' : item.id} selected={isSelected} />
+                    <Image
+                      source={getProductImage(item.isBase ? 'base' : item.id)}
+                      style={styles.thumbImage}
+                      resizeMode="contain"
+                    />
                   )}
                 </View>
-                <Text style={[styles.moduleCode, isSelected && styles.moduleCodeSelected]} numberOfLines={1}>
+                <Text
+                  style={[styles.moduleCode, isSelected && styles.moduleCodeSelected]}
+                  numberOfLines={1}
+                >
                   {item.code}
-                </Text>
-                <Text style={styles.moduleName} numberOfLines={1}>
-                  {item.name}
                 </Text>
               </Pressable>
             );
           })}
         </ScrollView>
-
-        {lastExport && onOpenQuotes && (
-          <Pressable
-            onPress={() => void closeAndNavigate(onOpenQuotes)}
-            style={({ pressed }) => [styles.quotesLink, pressed && styles.pressed]}
-          >
-            <Text style={styles.quotesLinkText}>
-              View saved PDF ({lastExport.referenceCode}) in Quotes →
-            </Text>
-          </Pressable>
-        )}
       </ScrollView>
 
-      {/* Bottom Side-by-Side Action Bar (3D VIEW + AR VIEW) */}
-      <View style={styles.bottomBar}>
-        <Pressable
-          onPress={handleOpenFull3D}
-          accessibilityRole="button"
-          accessibilityLabel="Open full-screen 3D View"
-          style={({ pressed }) => [styles.btn3D, pressed && styles.pressed]}
-        >
-          <Cube3DIcon color={UI.text} />
-          <Text style={styles.btn3DText}>3D VIEW</Text>
-        </Pressable>
+      {/* Bottom Side-by-Side 3D VIEW + AR VIEW Buttons + Copyright matching Reference 3 */}
+      <View style={styles.bottomArea}>
+        <View style={styles.bottomButtons}>
+          <Pressable
+            onPress={handleOpenFull3D}
+            accessibilityRole="button"
+            accessibilityLabel="Open full-screen 3D View"
+            style={({ pressed }) => [styles.btn3D, pressed && styles.pressed]}
+          >
+            <Cube3DIcon color={UI.red} size={17} />
+            <Text style={styles.btn3DText}>3D VIEW</Text>
+          </Pressable>
 
-        <Pressable
-          onPress={handleOpenAr}
-          disabled={launchingAr}
-          accessibilityRole="button"
-          accessibilityLabel="Open AR View"
-          style={({ pressed }) => [
-            styles.btnAR,
-            launchingAr && styles.disabledBtn,
-            pressed && !launchingAr && styles.pressed,
-          ]}
-        >
-          {launchingAr ? (
-            <ActivityIndicator color="#FFFFFF" size="small" />
-          ) : (
-            <>
-              <ArFrameIcon color="#FFFFFF" />
-              <Text style={styles.btnARText}>AR VIEW</Text>
-            </>
-          )}
-        </Pressable>
+          <Pressable
+            onPress={handleOpenAr}
+            disabled={launchingAr}
+            accessibilityRole="button"
+            accessibilityLabel="Open AR View"
+            style={({ pressed }) => [
+              styles.btnAR,
+              launchingAr && styles.disabledBtn,
+              pressed && !launchingAr && styles.pressed,
+            ]}
+          >
+            {launchingAr ? (
+              <ActivityIndicator color="#FFFFFF" size="small" />
+            ) : (
+              <>
+                <ArGogglesIcon color="#FFFFFF" size={18} />
+                <Text style={styles.btnARText}>AR VIEW</Text>
+              </>
+            )}
+          </Pressable>
+        </View>
+        <Text style={styles.copyright}>
+          © 2026 asiabusinesssolutions. All Rights Reserved.
+        </Text>
       </View>
+
+      {/* Notifications / Downloads & PDF Sheet opened by the Header Bell */}
+      <Modal visible={notifOpen} transparent animationType="fade" onRequestClose={() => setNotifOpen(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setNotifOpen(false)}>
+          <Pressable style={styles.modalSheet} onPress={() => {}}>
+            <Text style={styles.modalTitle}>Downloads & Configuration</Text>
+            <Text style={styles.modalBody}>
+              {isReadyOffline
+                ? `${product.id}: All ${totalModelFiles} GLB files verified offline.`
+                : `${product.id}: ${verifiedModelFiles} of ${totalModelFiles} GLB files saved locally.`}
+            </Text>
+
+            {!isReadyOffline && !downloading && (
+              <Pressable onPress={handleDownloadAll} style={styles.modalPrimaryBtn}>
+                <Text style={styles.modalPrimaryText}>Download All ({product.id})</Text>
+              </Pressable>
+            )}
+
+            <Pressable onPress={handleGeneratePdf} disabled={generatingPdf} style={styles.modalSecondaryBtn}>
+              <Text style={styles.modalSecondaryText}>
+                {generatingPdf ? 'Generating PDF...' : 'Generate PDF Configuration Summary'}
+              </Text>
+            </Pressable>
+
+            {onOpenQuotes && (
+              <Pressable
+                onPress={() => { setNotifOpen(false); void closeAndNavigate(onOpenQuotes); }}
+                style={styles.modalSecondaryBtn}
+              >
+                <Text style={styles.modalSecondaryText}>View Saved PDF Quotes</Text>
+              </Pressable>
+            )}
+
+            {(isReadyOffline || verifiedModelFiles > 0) && !downloading && (
+              <Pressable onPress={handleDeleteModels} style={styles.modalDangerBtn}>
+                <Text style={styles.modalDangerText}>Delete Downloaded Models</Text>
+              </Pressable>
+            )}
+
+            <Pressable onPress={() => setNotifOpen(false)} style={styles.modalCloseBtn}>
+              <Text style={styles.modalCloseText}>Close</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -709,102 +693,59 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: UI.bg,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    paddingBottom: 8,
-    backgroundColor: UI.bg,
-  },
-  iconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: UI.card,
-    borderWidth: 1,
-    borderColor: UI.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  backChevron: {
-    fontSize: 22,
-    lineHeight: 24,
-    fontWeight: '600',
-    color: UI.text,
-    marginTop: -2,
-  },
-  brandWrap: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-  },
-  brandRed: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: UI.red,
-    letterSpacing: 0.6,
-  },
-  brandDark: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: UI.text,
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
   scroll: {
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: 6,
-    paddingBottom: 16,
+    paddingTop: 12,
+    paddingBottom: 12,
   },
-  headingRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 10,
-    marginBottom: 12,
-  },
-  headingLeft: {
-    flex: 1,
+  headingWrap: {
+    paddingHorizontal: 18,
+    marginBottom: 10,
   },
   headingTitle: {
-    fontSize: 20,
+    fontSize: 21,
     fontWeight: '900',
     color: UI.text,
-    letterSpacing: 0.3,
+    letterSpacing: 0.2,
   },
   headingTitleRed: {
     color: UI.red,
   },
-  seriesSubtitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: UI.textSub,
+  modelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     marginTop: 2,
   },
-  statusPill: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+  modelName: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#374151',
+    letterSpacing: 0.3,
+  },
+  availPill: {
+    backgroundColor: UI.redSoft,
+    borderWidth: 1,
+    borderColor: UI.redBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
     borderRadius: 999,
-    marginTop: 2,
   },
-  statusPillText: {
+  availPillText: {
     fontSize: 11,
     fontWeight: '700',
+    color: UI.red,
   },
   progressCard: {
+    marginHorizontal: 18,
     backgroundColor: UI.card,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: UI.border,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 9,
     marginBottom: 10,
     gap: 6,
   },
@@ -814,28 +755,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  progressLabel: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '700',
-    color: UI.text,
-  },
-  progressPct: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: UI.red,
-  },
-  progressTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#ECEAE8',
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    backgroundColor: UI.red,
-  },
+  progressLabel: { flex: 1, fontSize: 12, fontWeight: '700', color: UI.text },
+  progressPct: { fontSize: 11, fontWeight: '800', color: UI.red },
+  progressTrack: { height: 6, borderRadius: 3, backgroundColor: '#ECEAE8', overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: UI.red },
   banner: {
+    marginHorizontal: 18,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -846,42 +771,19 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     borderWidth: 1,
   },
-  bannerWarning: {
-    backgroundColor: UI.amberBg,
-    borderColor: '#F5D59C',
-  },
-  bannerError: {
-    backgroundColor: UI.redSoft,
-    borderColor: UI.redBorder,
-  },
-  bannerSuccess: {
-    backgroundColor: UI.greenBg,
-    borderColor: '#B8E5C9',
-  },
-  bannerText: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-    color: UI.text,
-    lineHeight: 16,
-  },
-  bannerAction: {
-    backgroundColor: UI.red,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  bannerActionText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '700',
-  },
+  bannerWarning: { backgroundColor: UI.amberBg, borderColor: '#F5D59C' },
+  bannerError: { backgroundColor: UI.redSoft, borderColor: UI.redBorder },
+  bannerSuccess: { backgroundColor: UI.greenBg, borderColor: '#B8E5C9' },
+  bannerText: { flex: 1, fontSize: 12, fontWeight: '600', color: UI.text, lineHeight: 16 },
+  bannerAction: { backgroundColor: UI.red, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 },
+  bannerActionText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
   tabsRow: {
+    paddingHorizontal: 18,
     gap: 8,
     paddingBottom: 12,
   },
   tabPill: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 15,
     paddingVertical: 8,
     borderRadius: 999,
     backgroundColor: UI.card,
@@ -889,23 +791,29 @@ const styles = StyleSheet.create({
     borderColor: UI.border,
   },
   tabPillActive: {
-    backgroundColor: UI.red,
-    borderColor: UI.red,
+    backgroundColor: UI.redBright,
+    borderColor: UI.redBright,
+    shadowColor: UI.red,
+    shadowOpacity: 0.22,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   tabPillText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: UI.textSub,
+    fontWeight: '600',
+    color: '#4B5563',
   },
   tabPillTextActive: {
     color: '#FFFFFF',
+    fontWeight: '700',
   },
   previewCard: {
-    height: 318,
+    marginHorizontal: 18,
     backgroundColor: UI.card,
-    borderRadius: 22,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: UI.border,
+    borderColor: '#EEECE9',
     overflow: 'hidden',
     position: 'relative',
     marginBottom: 14,
@@ -920,15 +828,15 @@ const styles = StyleSheet.create({
   },
   liveBadge: {
     position: 'absolute',
-    top: 12,
-    left: 12,
+    top: 14,
+    left: 14,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
     borderWidth: 1,
-    borderColor: UI.border,
-    paddingHorizontal: 10,
+    borderColor: '#EEECE9',
+    paddingHorizontal: 11,
     paddingVertical: 5,
     borderRadius: 999,
   },
@@ -936,69 +844,69 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 3.5,
-    backgroundColor: UI.red,
+    backgroundColor: '#E31837',
   },
   liveBadgeText: {
     fontSize: 10,
-    fontWeight: '800',
-    color: UI.text,
+    fontWeight: '700',
+    color: '#374151',
     letterSpacing: 0.5,
   },
   expandBtn: {
     position: 'absolute',
-    top: 12,
-    right: 12,
+    top: 14,
+    right: 14,
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
     borderWidth: 1,
-    borderColor: UI.border,
+    borderColor: '#EEECE9',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  expandBox: {
-    width: 14,
-    height: 14,
-    position: 'relative',
-  },
-  expandCorner: {
-    position: 'absolute',
-    width: 5,
-    height: 5,
-  },
-  ecTL: { top: 0, left: 0, borderTopWidth: 1.8, borderLeftWidth: 1.8 },
-  ecTR: { top: 0, right: 0, borderTopWidth: 1.8, borderRightWidth: 1.8 },
-  ecBL: { bottom: 0, left: 0, borderBottomWidth: 1.8, borderLeftWidth: 1.8 },
-  ecBR: { bottom: 0, right: 0, borderBottomWidth: 1.8, borderRightWidth: 1.8 },
   dimRight: {
     position: 'absolute',
-    right: 10,
-    top: 56,
-    bottom: 34,
+    right: 12,
+    top: 62,
+    bottom: 42,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
+  },
+  dimTickH: {
+    width: 8,
+    height: 1,
+    backgroundColor: '#CBD5E1',
   },
   dimVLine: {
     width: 1,
     flex: 1,
     backgroundColor: '#D6D3CE',
   },
-  dimLabelPill: {
-    backgroundColor: 'rgba(255,255,255,0.88)',
-    paddingHorizontal: 5,
+  dimHLabelWrap: {
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    paddingHorizontal: 4,
     paddingVertical: 2,
     borderRadius: 4,
+    marginVertical: 2,
   },
-  dimBottom: {
+  dimBottomWrap: {
     position: 'absolute',
-    left: 24,
-    right: 24,
+    left: 42,
+    right: 42,
     bottom: 8,
+    alignItems: 'center',
+    gap: 3,
+  },
+  dimBottomLineRow: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+  },
+  dimTickV: {
+    width: 1,
+    height: 7,
+    backgroundColor: '#CBD5E1',
   },
   dimHLine: {
     flex: 1,
@@ -1006,11 +914,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#D6D3CE',
   },
   dimText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: UI.textMuted,
+    fontSize: 9.5,
+    fontWeight: '600',
+    color: '#6B7280',
   },
   selectorHeader: {
+    paddingHorizontal: 18,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1019,253 +928,169 @@ const styles = StyleSheet.create({
   selectorTitle: {
     fontSize: 11,
     fontWeight: '800',
-    color: UI.text,
-    letterSpacing: 0.7,
+    color: '#4B5563',
+    letterSpacing: 0.6,
   },
-  availPill: {
+  countPill: {
     backgroundColor: UI.redSoft,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: 999,
   },
-  availPillText: {
-    fontSize: 10,
-    fontWeight: '800',
+  countPillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
     color: UI.red,
   },
   cardsRow: {
+    paddingHorizontal: 18,
     gap: 10,
     paddingBottom: 4,
   },
   moduleCard: {
-    width: 114,
+    width: 108,
+    height: 112,
     backgroundColor: UI.card,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1.2,
     borderColor: UI.border,
     padding: 8,
     alignItems: 'center',
-    position: 'relative',
+    justifyContent: 'space-between',
   },
   moduleCardSelected: {
     borderColor: UI.red,
     borderWidth: 1.8,
-    backgroundColor: '#FFFBFB',
-  },
-  selectedCheck: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: UI.red,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 2,
-  },
-  selectedCheckText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '900',
   },
   thumbBox: {
     width: '100%',
-    height: 58,
-    borderRadius: 10,
+    height: 68,
+    borderRadius: 11,
     backgroundColor: UI.thumbBg,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 7,
   },
   thumbBoxSelected: {
     backgroundColor: UI.redSoft,
   },
   thumbImage: {
-    width: 52,
-    height: 52,
-  },
-  thumbGraphic: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  thumbGraphicRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-  },
-  gTopLid: {
-    width: 32,
-    height: 7,
-    borderTopLeftRadius: 3,
-    borderTopRightRadius: 3,
-    marginBottom: 2,
-  },
-  gBody: {
-    width: 34,
-    height: 28,
-    borderRadius: 3,
-    alignItems: 'center',
-    justifyContent: 'space-evenly',
-    paddingVertical: 4,
-  },
-  gPanel: {
-    width: 12,
-    height: 4,
-    borderRadius: 2,
-    alignSelf: 'flex-end',
-    marginRight: 4,
-  },
-  gSlot: {
-    width: 22,
-    height: 3,
-    borderRadius: 1.5,
-  },
-  gBaseFeet: {
-    width: 30,
-    height: 3,
-    borderRadius: 1.5,
-    marginTop: 2,
-  },
-  gDrawer: {
-    width: 38,
-    height: 15,
-    borderRadius: 3,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gHandle: {
-    width: 14,
-    height: 3.5,
-    borderRadius: 2,
-  },
-  gTraysCol: {
-    alignItems: 'flex-end',
-  },
-  gTrayBar: {
-    width: 15,
-    height: 4,
-    borderRadius: 2,
-    transform: [{ rotate: '12deg' }],
-  },
-  gFinisherTower: {
-    width: 22,
-    height: 36,
-    borderRadius: 3,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gLctBox: {
-    width: 34,
-    height: 30,
-    borderRadius: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gLctLine: {
-    width: 24,
-    height: 2,
-    borderRadius: 1,
+    width: 58,
+    height: 58,
   },
   moduleCode: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: UI.text,
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#1F2937',
   },
   moduleCodeSelected: {
     color: UI.red,
+    fontWeight: '800',
   },
-  moduleName: {
-    fontSize: 10,
-    fontWeight: '500',
-    color: UI.textSub,
-    marginTop: 1,
-  },
-  quotesLink: {
-    marginTop: 10,
-    alignSelf: 'center',
-    paddingVertical: 6,
-  },
-  quotesLinkText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: UI.red,
-  },
-  bottomBar: {
-    flexDirection: 'row',
-    gap: 10,
-    paddingHorizontal: 16,
+  bottomArea: {
+    paddingHorizontal: 18,
     paddingTop: 10,
     paddingBottom: 12,
     backgroundColor: UI.bg,
-    borderTopWidth: 1,
-    borderTopColor: UI.border,
+  },
+  bottomButtons: {
+    flexDirection: 'row',
+    gap: 12,
   },
   btn3D: {
     flex: 1,
-    minHeight: 48,
-    borderRadius: 999,
+    height: 48,
+    borderRadius: 14,
     backgroundColor: UI.card,
-    borderWidth: 1.5,
+    borderWidth: 1.2,
     borderColor: UI.borderStrong,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
+    shadowColor: '#111827',
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
   },
   btn3DText: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '800',
     color: UI.text,
     letterSpacing: 0.4,
   },
   btnAR: {
     flex: 1,
-    minHeight: 48,
-    borderRadius: 999,
-    backgroundColor: UI.red,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: UI.redBright,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
+    shadowColor: UI.red,
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
   },
   btnARText: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '800',
     color: '#FFFFFF',
     letterSpacing: 0.4,
   },
-  cubeWrap: {
-    width: 15,
-    height: 15,
+  copyright: {
+    fontSize: 10,
+    color: UI.textMuted,
+    textAlign: 'center',
+    marginTop: 10,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(17, 24, 39, 0.4)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    padding: 20,
+    gap: 10,
+  },
+  modalTitle: { fontSize: 16, fontWeight: '800', color: UI.text },
+  modalBody: { fontSize: 13, color: UI.textSub, lineHeight: 18, marginBottom: 4 },
+  modalPrimaryBtn: {
+    backgroundColor: UI.redBright,
+    borderRadius: 12,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cubeOuter: {
-    width: 12,
-    height: 12,
-    borderWidth: 1.7,
-    borderRadius: 2.5,
-  },
-  cubeInner: {
-    position: 'absolute',
-    width: 6,
-    height: 6,
-    borderWidth: 1.4,
-    borderRadius: 1,
-  },
-  arWrap: {
-    width: 15,
-    height: 15,
+  modalPrimaryText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  modalSecondaryBtn: {
+    backgroundColor: '#F5F4F2',
+    borderRadius: 12,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  arDot: {
-    width: 4.5,
-    height: 4.5,
-    borderRadius: 2.25,
+  modalSecondaryText: { color: UI.text, fontSize: 13, fontWeight: '700' },
+  modalDangerBtn: {
+    backgroundColor: UI.redSoft,
+    borderWidth: 1,
+    borderColor: UI.redBorder,
+    borderRadius: 12,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  modalDangerText: { color: UI.red, fontSize: 13, fontWeight: '700' },
+  modalCloseBtn: {
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
+  modalCloseText: { color: UI.textSub, fontSize: 13, fontWeight: '700' },
   disabledBtn: { opacity: 0.6 },
-  pressed: { opacity: 0.78 },
+  pressed: { opacity: 0.8 },
 });
