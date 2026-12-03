@@ -1,6 +1,60 @@
 import React from 'react';
-import { View, Text, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, Text, Image, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
 import { COLORS, RADIUS, SPACING } from '../theme';
+import { getProductImage } from '../data/productImages';
+
+// Shared compact mobile top header matching the Stitch reference:
+// optional circular back button, centered SHARP branding, optional right actions.
+export function AppHeader({
+  onBack,
+  backLabel = 'Back',
+  brandSuffix = 'catalogue',
+  right,
+  style,
+}) {
+  return (
+    <View style={[styles.appHeader, style]}>
+      <View style={styles.appHeaderSide}>
+        {onBack ? (
+          <Pressable
+            onPress={onBack}
+            accessibilityRole="button"
+            accessibilityLabel={backLabel}
+            hitSlop={8}
+            style={({ pressed }) => [styles.headerIconBtn, pressed && styles.pressed]}
+          >
+            <Text style={styles.headerBackChevron}>‹</Text>
+          </Pressable>
+        ) : (
+          <View style={styles.headerSpacer} />
+        )}
+      </View>
+
+      <View style={styles.brandWrap}>
+        <Text style={styles.brandRed}>SHARP</Text>
+        <Text style={styles.brandDark}> {brandSuffix}</Text>
+      </View>
+
+      <View style={[styles.appHeaderSide, styles.appHeaderRight]}>
+        {right || <View style={styles.headerSpacer} />}
+      </View>
+    </View>
+  );
+}
+
+// Reusable real 2D Sharp MFP product image (bundled offline) for Login, Home, Catalogue, and Detail.
+export function MfpIllustration({ scale = 1, productKey = 'cover' }) {
+  const height = Math.round(78 * scale);
+  const width = Math.round(104 * scale);
+  return (
+    <Image
+      source={getProductImage(productKey)}
+      style={{ width, height }}
+      resizeMode="contain"
+      accessibilityLabel="Sharp BP-15C multifunction printer"
+    />
+  );
+}
 
 export function Card({ children, style }) {
   return <View style={[styles.card, style]}>{children}</View>;
@@ -135,6 +189,149 @@ export function LoadingState({ label = 'Loading analytics...' }) {
 }
 
 const styles = StyleSheet.create({
+  appHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 8,
+    backgroundColor: COLORS.bg,
+  },
+  appHeaderSide: {
+    minWidth: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  appHeaderRight: {
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  headerSpacer: {
+    width: 34,
+    height: 34,
+  },
+  headerIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerBackChevron: {
+    fontSize: 22,
+    lineHeight: 24,
+    fontWeight: '600',
+    color: COLORS.text,
+    marginTop: -2,
+  },
+  brandWrap: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+  },
+  brandRed: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: COLORS.accent,
+    letterSpacing: 0.6,
+  },
+  brandDark: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  // Reusable MFP vector illustration
+  mfpRoot: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    gap: 3,
+  },
+  mfpFinisher: {
+    alignItems: 'flex-end',
+  },
+  mfpTrayAngled: {
+    width: 14,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#6B7280',
+    transform: [{ rotate: '14deg' }],
+    marginBottom: 4,
+    marginRight: 6,
+  },
+  mfpFinisherBody: {
+    width: 16,
+    height: 42,
+    borderRadius: 3,
+    backgroundColor: '#5B6472',
+  },
+  mfpCenter: {
+    width: 38,
+    alignItems: 'center',
+  },
+  mfpScannerLid: {
+    width: 36,
+    height: 7,
+    borderTopLeftRadius: 3,
+    borderTopRightRadius: 3,
+    backgroundColor: '#374151',
+    marginBottom: 2,
+  },
+  mfpTopBody: {
+    width: 38,
+    height: 18,
+    borderRadius: 3,
+    backgroundColor: '#1F2937',
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    paddingRight: 4,
+  },
+  mfpScreen: {
+    width: 14,
+    height: 8,
+    borderRadius: 2,
+    backgroundColor: '#4B5563',
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    paddingRight: 2,
+  },
+  mfpScreenDot: {
+    width: 3,
+    height: 3,
+    borderRadius: 1.5,
+    backgroundColor: COLORS.accent,
+  },
+  mfpMidGap: {
+    width: 34,
+    height: 3,
+    backgroundColor: '#111827',
+  },
+  mfpDrawer: {
+    width: 38,
+    height: 10,
+    marginTop: 2,
+    borderRadius: 2,
+    backgroundColor: '#4B5563',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mfpHandle: {
+    width: 12,
+    height: 2.5,
+    borderRadius: 1.5,
+    backgroundColor: '#D1D5DB',
+  },
+  mfpLct: {
+    width: 18,
+    height: 28,
+    borderRadius: 3,
+    backgroundColor: '#5B6472',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   card: {
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.lg,
@@ -142,6 +339,11 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     padding: SPACING.lg,
     marginBottom: SPACING.md,
+    shadowColor: '#111827',
+    shadowOpacity: 0.03,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -151,17 +353,17 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   sectionTitleWrap: { flex: 1 },
-  sectionTitle: { fontSize: 16, fontWeight: '700', color: COLORS.text },
+  sectionTitle: { fontSize: 15, fontWeight: '800', color: COLORS.text },
   sectionSubtitle: { fontSize: 12, color: COLORS.textMuted, marginTop: 2, lineHeight: 17 },
   linkBtn: { paddingVertical: 4, paddingHorizontal: 6 },
-  linkBtnText: { fontSize: 13, fontWeight: '600', color: COLORS.accent },
+  linkBtnText: { fontSize: 12, fontWeight: '700', color: COLORS.accent },
   metricCard: {
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.md,
     borderWidth: 1,
     borderColor: COLORS.border,
     padding: SPACING.md,
-    minHeight: 88,
+    minHeight: 84,
     justifyContent: 'space-between',
   },
   metricCardAccent: {
@@ -169,12 +371,12 @@ const styles = StyleSheet.create({
     borderColor: COLORS.accentBorder,
   },
   metricLabel: { fontSize: 12, fontWeight: '600', color: COLORS.textSecondary, lineHeight: 16 },
-  metricValue: { fontSize: 22, fontWeight: '700', color: COLORS.text, marginTop: 6 },
+  metricValue: { fontSize: 22, fontWeight: '800', color: COLORS.text, marginTop: 6 },
   metricValueAccent: { color: COLORS.accentDark },
   metricDetail: { fontSize: 11, color: COLORS.textMuted, marginTop: 4, lineHeight: 15 },
   badge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: RADIUS.pill,
     borderWidth: 1,
     alignSelf: 'flex-start',
@@ -183,9 +385,9 @@ const styles = StyleSheet.create({
   badgeAccent: { backgroundColor: COLORS.accentSoft, borderColor: COLORS.accentBorder },
   badgeWarning: { backgroundColor: COLORS.warningSoft, borderColor: COLORS.warningBorder },
   badgeNeutral: { backgroundColor: COLORS.neutralBadgeBg, borderColor: COLORS.border },
-  badgeText: { fontSize: 11, fontWeight: '600' },
+  badgeText: { fontSize: 11, fontWeight: '700' },
   badgeTextSuccess: { color: COLORS.success },
-  badgeTextAccent: { color: COLORS.accentDark },
+  badgeTextAccent: { color: COLORS.accent },
   badgeTextWarning: { color: COLORS.warning },
   badgeTextNeutral: { color: COLORS.neutralBadgeText },
   banner: {
@@ -197,24 +399,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING.sm,
   },
-  bannerInfo: { backgroundColor: COLORS.surfaceAlt, borderColor: COLORS.border },
+  bannerInfo: { backgroundColor: COLORS.surface, borderColor: COLORS.border },
   bannerWarning: { backgroundColor: COLORS.warningSoft, borderColor: COLORS.warningBorder },
   bannerError: { backgroundColor: COLORS.dangerSoft, borderColor: COLORS.dangerBorder },
   bannerBody: { flex: 1 },
-  bannerTitle: { fontSize: 13, fontWeight: '700' },
+  bannerTitle: { fontSize: 13, fontWeight: '800' },
   bannerTitleInfo: { color: COLORS.text },
   bannerTitleWarning: { color: COLORS.warning },
   bannerTitleError: { color: COLORS.danger },
   bannerMessage: { fontSize: 12, color: COLORS.textSecondary, marginTop: 2, lineHeight: 17 },
   bannerAction: {
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: RADIUS.sm,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
+    paddingVertical: 7,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.accent,
   },
-  bannerActionText: { fontSize: 12, fontWeight: '600', color: COLORS.text },
+  bannerActionText: { fontSize: 11, fontWeight: '700', color: '#FFFFFF' },
   stateBox: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -222,8 +422,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
   },
   stateBoxCompact: { paddingVertical: SPACING.lg },
-  stateTitle: { fontSize: 15, fontWeight: '700', color: COLORS.text, textAlign: 'center' },
-  errorTitle: { fontSize: 15, fontWeight: '700', color: COLORS.danger, textAlign: 'center' },
+  stateTitle: { fontSize: 15, fontWeight: '800', color: COLORS.text, textAlign: 'center' },
+  errorTitle: { fontSize: 15, fontWeight: '800', color: COLORS.danger, textAlign: 'center' },
   stateMessage: {
     fontSize: 13,
     color: COLORS.textSecondary,
@@ -234,24 +434,24 @@ const styles = StyleSheet.create({
   primaryBtn: {
     marginTop: SPACING.md,
     backgroundColor: COLORS.accent,
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingVertical: 10,
-    borderRadius: RADIUS.sm,
-    minHeight: 40,
+    borderRadius: RADIUS.pill,
+    minHeight: 42,
     justifyContent: 'center',
   },
-  primaryBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  primaryBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   secondaryBtn: {
     marginTop: SPACING.md,
     backgroundColor: COLORS.surface,
-    borderWidth: 1,
+    borderWidth: 1.2,
     borderColor: COLORS.borderStrong,
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     paddingVertical: 9,
-    borderRadius: RADIUS.sm,
-    minHeight: 40,
+    borderRadius: RADIUS.pill,
+    minHeight: 42,
     justifyContent: 'center',
   },
-  secondaryBtnText: { color: COLORS.text, fontSize: 13, fontWeight: '600' },
-  pressed: { opacity: 0.72 },
+  secondaryBtnText: { color: COLORS.text, fontSize: 13, fontWeight: '700' },
+  pressed: { opacity: 0.75 },
 });

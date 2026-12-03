@@ -12,6 +12,7 @@ const engine = createModelStorageEngine({
 
 export const getSeriesOfflineStatus = engine.getSeriesOfflineStatus;
 export const downloadSeriesForeground = engine.downloadSeriesForeground;
+export const deleteSeriesModels = engine.deleteSeriesModels;
 export const resolveModelsForAR = engine.resolveModelsForAR;
 export const isSeriesDownloading = engine.isDownloading;
 

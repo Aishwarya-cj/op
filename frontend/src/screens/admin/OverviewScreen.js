@@ -3,7 +3,7 @@ import {
   View, Text, ScrollView, RefreshControl, Pressable, StyleSheet,
 } from 'react-native';
 import { adminApi } from '../../services/apiClient';
-import { Banner, EmptyState, ErrorState, LoadingState } from '../../components/Common';
+import { AppHeader, Banner, EmptyState, ErrorState, LoadingState } from '../../components/Common';
 import { BarChartIcon, ClockAlertIcon, MoreIcon } from '../../components/Icons';
 import {
   DASH, PeriodPills, CountrySelectBox, SummaryKpiGrid, FeatureUsageCard, AdminMenuModal,
@@ -112,21 +112,26 @@ export function OverviewScreen({
       }
     >
       <View style={styles.inner}>
-        {/* Header */}
-        <View style={styles.header}>
-          <View style={styles.headerLeft}>
-            <BarChartIcon color={DASH.textSub} size={18} />
-            <Text style={styles.headerTitle}>Usage analytics</Text>
-          </View>
-          <Pressable
-            onPress={() => setMenuOpen(true)}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Admin menu and actions"
-            style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-          >
-            <MoreIcon color={DASH.textSub} size={18} />
-          </Pressable>
+        <AppHeader
+          brandSuffix="analytics"
+          style={styles.topHeader}
+          right={
+            <Pressable
+              onPress={() => setMenuOpen(true)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Admin menu and actions"
+              style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
+            >
+              <MoreIcon color={DASH.text} size={17} />
+            </Pressable>
+          }
+        />
+        <View style={styles.titleBlock}>
+          <Text style={styles.headerTitle}>
+            USAGE <Text style={styles.headerTitleRed}>ANALYTICS</Text>
+          </Text>
+          <Text style={styles.headerSub}>Organization-wide adoption & feature engagement</Text>
         </View>
 
         {/* Date Filter Pills */}
@@ -276,25 +281,37 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 480,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 14,
+  topHeader: {
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    marginBottom: 4,
   },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  titleBlock: {
+    marginBottom: 12,
   },
   headerTitle: {
-    fontSize: 17,
-    fontWeight: '600',
+    fontSize: 20,
+    fontWeight: '900',
     color: DASH.text,
+    letterSpacing: 0.3,
+  },
+  headerTitleRed: {
+    color: DASH.blue,
+  },
+  headerSub: {
+    fontSize: 12,
+    color: DASH.textSub,
+    marginTop: 2,
   },
   iconBtn: {
-    padding: 6,
-    borderRadius: 8,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: DASH.cardBg,
+    borderWidth: 1,
+    borderColor: DASH.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   inactiveAlert: {
     flexDirection: 'row',
@@ -327,7 +344,7 @@ const styles = StyleSheet.create({
     backgroundColor: DASH.cardBg,
     borderWidth: 1,
     borderColor: DASH.border,
-    borderRadius: 14,
+    borderRadius: 18,
     padding: 16,
     marginBottom: 12,
   },

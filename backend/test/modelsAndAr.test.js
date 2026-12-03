@@ -294,6 +294,14 @@ test('Model storage engine covers all 6 download, 3D, offline AR, cancel/resume,
     assert.equal(resumedStatus.readyOffline, true);
     assert.equal(resumedStatus.verifiedCount, 4);
     assert.equal(cancelFs.downloadCalls.length - callsBeforeResume, 2);
+
+    // Delete downloaded models clears disk storage and blocks AR again
+    const deletedStatus = await cancelEngine.deleteSeriesModels('BP-15C');
+    assert.equal(deletedStatus.readyOffline, false);
+    assert.equal(deletedStatus.verifiedCount, 0);
+    const arAfterDelete = await cancelEngine.resolveModelsForAR('BP-15C', ['BP-DE12']);
+    assert.equal(arAfterDelete.ok, false);
+    assert.equal(arAfterDelete.code, 'download_required');
   } finally {
     await srv.close();
   }

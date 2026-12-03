@@ -1,15 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  View, Text, ScrollView, Pressable, ActivityIndicator, BackHandler, AppState, StyleSheet,
+  View, Text, ScrollView, Pressable, ActivityIndicator, BackHandler, AppState, Alert, StyleSheet,
 } from 'react-native';
 import { COLORS, RADIUS, SPACING } from '../../theme';
-import { Card, SectionHeader, Badge, Banner, EmptyState } from '../../components/Common';
+import {
+  AppHeader, Card, SectionHeader, Badge, Banner, EmptyState, MfpIllustration,
+} from '../../components/Common';
 import { getProductById } from '../../data/catalogue';
 import { recordRecentProduct } from '../../storage/localDatabase';
 import { recordProductView, getConfigurationSelection } from '../../tracking/sessionTracking';
 import { getNativeArStatus, launchNativeAr } from '../../services/nativeArBridge';
 import {
-  getSeriesOfflineStatus, downloadSeriesForeground,
+  getSeriesOfflineStatus, downloadSeriesForeground, deleteSeriesModels,
 } from '../../models/modelManager';
 import {
   generateConfigurationPdf, sharePdfFile, reconcilePendingPdfAnalytics,
@@ -23,14 +25,14 @@ export function ProductDetailScreen({
   const [arStatus, setArStatus] = useState(null);
   const [offlineStatus, setOfflineStatus] = useState(null);
   const [downloading, setDownloading] = useState(false);
-  const [downloadProgress, setDownloadProgress] = useState(null); // { completedFiles, totalFiles, message }
+  const [deletingModels, setDeletingModels] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState(null);
   const [launchingAr, setLaunchingAr] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [lastExport, setLastExport] = useState(null);
-  const [feedback, setFeedback] = useState(null); // { tone, title, message }
+  const [feedback, setFeedback] = useState(null);
 
   // Record product_view ONCE per meaningful screen open for this productId.
-  // Re-renders, accessory updates, and app foreground resumes do NOT add views.
   const recordedViewForRef = useRef(null);
   const downloadAbortRef = useRef(null);
   const mountedRef = useRef(true);
@@ -39,7 +41,6 @@ export function ProductDetailScreen({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      // Foreground-only: navigating away or unmounting cancels any active model download.
       downloadAbortRef.current?.abort();
       downloadAbortRef.current = null;
     };
@@ -75,8 +76,6 @@ export function ProductDetailScreen({
     }
   }, [product]);
 
-  // Foreground-only download guard: cancel active model transfer immediately when
-  // the user locks the phone or switches to another app; recheck disk on return.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active') {
@@ -118,11 +117,7 @@ export function ProductDetailScreen({
   if (!product) {
     return (
       <View style={styles.screen}>
-        <View style={styles.topBar}>
-          <Pressable onPress={handleBack} style={styles.backBtn}>
-            <Text style={styles.backBtnText}>← Back</Text>
-          </Pressable>
-        </View>
+        <AppHeader onBack={handleBack} backLabel="Back to catalogue" />
         <View style={{ padding: SPACING.lg }}>
           <Card>
             <EmptyState title="Product not found" message="This product is no longer in the catalogue." actionLabel="Back" onAction={handleBack} />
@@ -133,6 +128,9 @@ export function ProductDetailScreen({
   }
 
   const selectedAccessories = product.accessories.filter((a) => selectedIds.includes(a.id));
+  const totalModelFiles = offlineStatus?.totalFiles ?? product.modelFiles?.length ?? 4;
+  const verifiedModelFiles = offlineStatus?.verifiedCount ?? 0;
+  const isReadyOffline = Boolean(offlineStatus?.readyOffline);
 
   async function handleDownloadSeries() {
     if (downloading) return;
@@ -141,10 +139,10 @@ export function ProductDetailScreen({
     setDownloading(true);
     setFeedback(null);
     setDownloadProgress({
-      completedFiles: offlineStatus?.verifiedCount ?? 0,
-      totalFiles: product.modelFiles?.length ?? 4,
+      completedFiles: verifiedModelFiles,
+      totalFiles: totalModelFiles,
       currentFileFraction: 0,
-      label: `Downloading ${product.id} · ${offlineStatus?.verifiedCount ?? 0} of ${product.modelFiles?.length ?? 4} files complete.`,
+      label: `Downloading ${product.id} · ${verifiedModelFiles} of ${totalModelFiles} files complete.`,
     });
 
     try {
@@ -189,6 +187,44 @@ export function ProductDetailScreen({
         setDownloadProgress(null);
       }
     }
+  }
+
+  function handleDeleteDownloadedModels() {
+    if (downloading || deletingModels) return;
+    Alert.alert(
+      `Delete ${product.id} models?`,
+      `This removes the downloaded 3D & AR files from this device. You will need to download ${product.id} again before using AR or offline 3D.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setDeletingModels(true);
+            setFeedback(null);
+            try {
+              const status = await deleteSeriesModels(product.id);
+              if (!mountedRef.current) return;
+              setOfflineStatus(status);
+              setFeedback({
+                tone: 'info',
+                title: 'Downloaded models deleted',
+                message: `Local 3D & AR model files for ${product.id} were removed from this device.`,
+              });
+            } catch (error) {
+              if (!mountedRef.current) return;
+              setFeedback({
+                tone: 'error',
+                title: 'Delete failed',
+                message: error?.message || 'Could not delete local model files.',
+              });
+            } finally {
+              if (mountedRef.current) setDeletingModels(false);
+            }
+          },
+        },
+      ]
+    );
   }
 
   function handleOpen3D() {
@@ -264,271 +300,253 @@ export function ProductDetailScreen({
     }
   }
 
-  const totalModelFiles = offlineStatus?.totalFiles ?? product.modelFiles?.length ?? 4;
-  const verifiedModelFiles = offlineStatus?.verifiedCount ?? 0;
-  const isReadyOffline = Boolean(offlineStatus?.readyOffline);
   const progressFraction = downloadProgress && downloadProgress.totalFiles > 0
     ? Math.min(1, (downloadProgress.completedFiles + (downloadProgress.currentFileFraction ?? 0)) / downloadProgress.totalFiles)
     : 0;
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <View style={styles.topBar}>
-        <Pressable
-          onPress={handleBack}
-          accessibilityRole="button"
-          accessibilityLabel="Back to catalogue"
-          style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
-        >
-          <Text style={styles.backBtnText}>← Back</Text>
-        </Pressable>
-        <Badge label={product.series} tone="neutral" />
-      </View>
+    <View style={styles.screen}>
+      <AppHeader
+        onBack={handleBack}
+        backLabel="Back to catalogue"
+        right={<Badge label={product.series} tone="accent" />}
+      />
 
-      <Card>
-        <View style={styles.heroBox}>
-          <Text style={styles.heroModel}>{product.modelNumber}</Text>
-          <Text style={styles.heroSub}>
-            {isReadyOffline
-              ? '3D & AR models stored locally on this device'
-              : 'Interactive 3D & offline Android AR supported'}
-          </Text>
-        </View>
-        <Text style={styles.productName}>{product.name}</Text>
-        <Text style={styles.category}>{product.category}</Text>
-        <Text style={styles.summary}>{product.summary}</Text>
-
-        <View style={styles.specList}>
-          {product.specifications.map((spec) => (
-            <View key={spec.label} style={styles.specRow}>
-              <Text style={styles.specLabel}>{spec.label}</Text>
-              <Text style={styles.specValue}>{spec.value}</Text>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
+        <Card>
+          <View style={styles.heroBox}>
+            <MfpIllustration scale={1.3} />
+            <View style={styles.heroBadgeRow}>
+              <Badge
+                label={isReadyOffline ? 'Ready offline' : '3D & AR Supported'}
+                tone={isReadyOffline ? 'success' : 'neutral'}
+              />
             </View>
-          ))}
-        </View>
-      </Card>
-
-      {!!feedback && (
-        <Banner
-          tone={feedback.tone}
-          title={feedback.title}
-          message={feedback.message}
-          actionLabel={lastExport ? 'View Quotes' : undefined}
-          onAction={lastExport ? onOpenQuotes : undefined}
-        />
-      )}
-
-      {/* Offline 3D & AR Series Download */}
-      <Card>
-        <View style={styles.rowBetween}>
-          <SectionHeader
-            title="Offline 3D & AR Models"
-            subtitle={`Complete ${product.id} set (${totalModelFiles} GLB files: base printer + 3 accessories)`}
-          />
-        </View>
-        <View style={styles.statusRow}>
-          {isReadyOffline ? (
-            <Badge label="Ready offline" tone="success" />
-          ) : downloading ? (
-            <Badge label="Downloading..." tone="accent" />
-          ) : verifiedModelFiles > 0 ? (
-            <Badge label={`${verifiedModelFiles} of ${totalModelFiles} files saved`} tone="warning" />
-          ) : (
-            <Badge label="Not downloaded" tone="neutral" />
-          )}
-        </View>
-
-        {downloading && downloadProgress && (
-          <View style={styles.progressBox}>
-            <Text style={styles.progressText}>{downloadProgress.label}</Text>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: `${Math.round(progressFraction * 100)}%` }]} />
-            </View>
-            <Text style={styles.progressHint}>
-              Keep this screen open while downloading. Leaving the screen or locking the phone pauses the transfer.
-            </Text>
           </View>
+
+          <Text style={styles.productName}>{product.name}</Text>
+          <Text style={styles.category}>{product.category}</Text>
+          <Text style={styles.summary}>{product.summary}</Text>
+
+          <View style={styles.specList}>
+            {product.specifications.map((spec) => (
+              <View key={spec.label} style={styles.specRow}>
+                <Text style={styles.specLabel}>{spec.label}</Text>
+                <Text style={styles.specValue}>{spec.value}</Text>
+              </View>
+            ))}
+          </View>
+        </Card>
+
+        {!!feedback && (
+          <Banner
+            tone={feedback.tone}
+            title={feedback.title}
+            message={feedback.message}
+            actionLabel={lastExport ? 'View Quotes' : undefined}
+            onAction={lastExport ? onOpenQuotes : undefined}
+          />
         )}
 
-        <View style={styles.actionRow}>
+        {/* Primary Interactive Actions (Configure + 3D + AR) */}
+        <Card>
+          <SectionHeader
+            title="Interactive Configurator & Preview"
+            subtitle={
+              selectedAccessories.length > 0
+                ? `${selectedAccessories.length} optional ${selectedAccessories.length === 1 ? 'module' : 'modules'} selected`
+                : 'Base configuration (tap Configure to add modules)'
+            }
+          />
+          {selectedAccessories.length > 0 && (
+            <View style={styles.selectedChips}>
+              {selectedAccessories.map((acc) => (
+                <Badge key={acc.id} label={`${acc.name} (${acc.code})`} tone="accent" />
+              ))}
+            </View>
+          )}
+
           <Pressable
-            onPress={handleDownloadSeries}
-            disabled={downloading || isReadyOffline}
+            onPress={handleOpenConfigure}
             accessibilityRole="button"
-            accessibilityLabel={`Download ${product.id}`}
+            accessibilityLabel={`Configure ${product.name}`}
+            style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+          >
+            <Text style={styles.primaryBtnText}>CONFIGURE PRODUCT  →</Text>
+          </Pressable>
+
+          <View style={styles.dualRow}>
+            <Pressable
+              onPress={handleOpen3D}
+              accessibilityRole="button"
+              accessibilityLabel={`Open 3D view for ${product.name}`}
+              style={({ pressed }) => [styles.outlineBtnHalf, pressed && styles.pressed]}
+            >
+              <Text style={styles.outlineBtnText}>3D VIEW</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={handleLaunchAr}
+              disabled={launchingAr}
+              accessibilityRole="button"
+              accessibilityLabel="Open AR view"
+              style={({ pressed }) => [
+                styles.darkBtnHalf,
+                launchingAr && styles.disabledBtn,
+                pressed && !launchingAr && styles.pressed,
+              ]}
+            >
+              {launchingAr ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={styles.darkBtnText}>AR VIEW</Text>
+              )}
+            </Pressable>
+          </View>
+
+          {arStatus && !arStatus.available && (
+            <Text style={styles.arNote}>{arStatus.reason} 3D View remains available.</Text>
+          )}
+        </Card>
+
+        {/* Offline 3D & AR Series Download */}
+        <Card>
+          <SectionHeader
+            title="Offline 3D & AR Models"
+            subtitle={`Complete ${product.id} set (${totalModelFiles} GLB files: base + 3 modules)`}
+          />
+          <View style={styles.statusRow}>
+            {isReadyOffline ? (
+              <Badge label="Ready offline" tone="success" />
+            ) : downloading ? (
+              <Badge label="Downloading..." tone="accent" />
+            ) : verifiedModelFiles > 0 ? (
+              <Badge label={`${verifiedModelFiles} of ${totalModelFiles} files saved`} tone="warning" />
+            ) : (
+              <Badge label="Not downloaded" tone="neutral" />
+            )}
+          </View>
+
+          {downloading && downloadProgress && (
+            <View style={styles.progressBox}>
+              <Text style={styles.progressText}>{downloadProgress.label}</Text>
+              <View style={styles.progressTrack}>
+                <View style={[styles.progressFill, { width: `${Math.round(progressFraction * 100)}%` }]} />
+              </View>
+              <Text style={styles.progressHint}>
+                Keep this screen open while downloading. Leaving the screen or locking the phone pauses the transfer.
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.actionRow}>
+            <Pressable
+              onPress={handleDownloadSeries}
+              disabled={downloading || isReadyOffline}
+              accessibilityRole="button"
+              accessibilityLabel={`Download ${product.id}`}
+              style={({ pressed }) => [
+                isReadyOffline ? styles.outlineBtnFlex : styles.primaryBtnFlex,
+                (downloading || isReadyOffline) && styles.disabledBtn,
+                pressed && !downloading && !isReadyOffline && styles.pressed,
+              ]}
+            >
+              {downloading ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={isReadyOffline ? styles.outlineBtnText : styles.primaryBtnText}>
+                  {isReadyOffline
+                    ? `${product.id} Ready Offline`
+                    : verifiedModelFiles > 0
+                      ? `Resume Download (${verifiedModelFiles}/${totalModelFiles})`
+                      : `Download All (${product.id})`}
+                </Text>
+              )}
+            </Pressable>
+
+            {downloading && (
+              <Pressable
+                onPress={cancelActiveDownload}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel download"
+                style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
+              >
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </Pressable>
+            )}
+          </View>
+
+          {!downloading && (isReadyOffline || verifiedModelFiles > 0) && (
+            <Pressable
+              onPress={handleDeleteDownloadedModels}
+              disabled={deletingModels}
+              accessibilityRole="button"
+              accessibilityLabel={`Delete downloaded ${product.id} models`}
+              style={({ pressed }) => [
+                styles.deleteBtn,
+                deletingModels && styles.disabledBtn,
+                pressed && !deletingModels && styles.pressed,
+              ]}
+            >
+              {deletingModels ? (
+                <ActivityIndicator color={COLORS.accent} size="small" />
+              ) : (
+                <Text style={styles.deleteBtnText}>Delete Downloaded Models</Text>
+              )}
+            </Pressable>
+          )}
+        </Card>
+
+        {/* PDF Configuration Summary */}
+        <Card>
+          <SectionHeader
+            title="PDF Configuration Summary"
+            subtitle="Generate a PDF document with selected modules and your profile details (pricing not included)"
+          />
+          <Pressable
+            onPress={handleGeneratePdf}
+            disabled={generatingPdf}
+            accessibilityRole="button"
+            accessibilityLabel="Generate configuration summary PDF"
             style={({ pressed }) => [
-              isReadyOffline ? styles.secondaryBtnInline : styles.primaryBtnInline,
-              (downloading || isReadyOffline) && styles.disabledBtn,
-              pressed && !downloading && !isReadyOffline && styles.pressed,
+              styles.outlineBtnFull,
+              generatingPdf && styles.disabledBtn,
+              pressed && !generatingPdf && styles.pressed,
             ]}
           >
-            {downloading ? (
-              <ActivityIndicator color="#FFFFFF" size="small" />
+            {generatingPdf ? (
+              <ActivityIndicator color={COLORS.text} size="small" />
             ) : (
-              <Text style={isReadyOffline ? styles.secondaryBtnText : styles.primaryBtnText}>
-                {isReadyOffline
-                  ? `${product.id} Ready Offline`
-                  : verifiedModelFiles > 0
-                    ? `Resume Download ${product.id}`
-                    : `Download ${product.id}`}
-              </Text>
+              <Text style={styles.outlineBtnText}>Generate Configuration Summary PDF</Text>
             )}
           </Pressable>
 
-          {downloading && (
+          {lastExport && (
             <Pressable
-              onPress={cancelActiveDownload}
+              onPress={handleSharePdf}
               accessibilityRole="button"
-              accessibilityLabel="Cancel download"
-              style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
+              accessibilityLabel="Share or save generated PDF"
+              style={({ pressed }) => [styles.shareBtn, pressed && styles.pressed]}
             >
-              <Text style={styles.cancelBtnText}>Cancel</Text>
+              <Text style={styles.shareBtnText}>Share / Save PDF ({lastExport.referenceCode})</Text>
             </Pressable>
           )}
-        </View>
-      </Card>
-
-      {/* 3D View */}
-      <Card>
-        <SectionHeader
-          title="3D View"
-          subtitle={
-            isReadyOffline
-              ? 'Loads base printer and selected accessories directly from local storage'
-              : 'Uses local files when available, or previews missing files online without marking Ready offline'
-          }
-        />
-        <Pressable
-          onPress={handleOpen3D}
-          accessibilityRole="button"
-          accessibilityLabel={`Open 3D view for ${product.name}`}
-          style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-        >
-          <Text style={styles.primaryBtnText}>Open 3D View</Text>
-        </Pressable>
-      </Card>
-
-      {/* Augmented Reality (AR) */}
-      <Card>
-        <SectionHeader
-          title="Augmented Reality (AR)"
-          subtitle="Real-world scale Android AR placement using downloaded local files only"
-        />
-        {arStatus && !arStatus.available && (
-          <View style={styles.unavailableBox}>
-            <Badge label="AR not supported on this device" tone="warning" />
-            <Text style={styles.unavailableText}>
-              {arStatus.reason} 3D View remains available above.
-            </Text>
-          </View>
-        )}
-        <Pressable
-          onPress={handleLaunchAr}
-          disabled={launchingAr}
-          accessibilityRole="button"
-          accessibilityLabel="Open AR view"
-          style={({ pressed }) => [
-            isReadyOffline ? styles.darkBtn : styles.secondaryBtnNoMargin,
-            launchingAr && styles.disabledBtn,
-            pressed && !launchingAr && styles.pressed,
-          ]}
-        >
-          {launchingAr ? (
-            <ActivityIndicator color={isReadyOffline ? '#FFFFFF' : COLORS.text} size="small" />
-          ) : (
-            <Text style={isReadyOffline ? styles.darkBtnText : styles.secondaryBtnText}>
-              Open AR
-            </Text>
-          )}
-        </Pressable>
-      </Card>
-
-      {/* Configuration */}
-      <Card>
-        <SectionHeader
-          title="Configuration"
-          subtitle={
-            selectedAccessories.length > 0
-              ? `${selectedAccessories.length} optional ${selectedAccessories.length === 1 ? 'accessory' : 'accessories'} selected`
-              : 'Standard base configuration (no optional accessories selected)'
-          }
-        />
-        {selectedAccessories.length > 0 && (
-          <View style={styles.selectedChips}>
-            {selectedAccessories.map((acc) => (
-              <Badge key={acc.id} label={`${acc.name} (${acc.code})`} tone="accent" />
-            ))}
-          </View>
-        )}
-        <Pressable
-          onPress={handleOpenConfigure}
-          accessibilityRole="button"
-          accessibilityLabel={`Configure ${product.name}`}
-          style={({ pressed }) => [styles.secondaryBtnNoMargin, pressed && styles.pressed]}
-        >
-          <Text style={styles.secondaryBtnText}>Configure Accessories</Text>
-        </Pressable>
-      </Card>
-
-      {/* PDF Configuration Summary */}
-      <Card>
-        <SectionHeader
-          title="PDF Configuration Summary"
-          subtitle="Generate a real PDF document with selected accessories and your profile details (pricing not included)"
-        />
-        <Pressable
-          onPress={handleGeneratePdf}
-          disabled={generatingPdf}
-          accessibilityRole="button"
-          accessibilityLabel="Generate configuration summary PDF"
-          style={({ pressed }) => [
-            styles.darkBtn,
-            generatingPdf && styles.disabledBtn,
-            pressed && !generatingPdf && styles.pressed,
-          ]}
-        >
-          {generatingPdf ? (
-            <ActivityIndicator color="#FFFFFF" size="small" />
-          ) : (
-            <Text style={styles.darkBtnText}>Generate Configuration Summary PDF</Text>
-          )}
-        </Pressable>
-
-        {lastExport && (
-          <Pressable
-            onPress={handleSharePdf}
-            accessibilityRole="button"
-            accessibilityLabel="Share or save generated PDF"
-            style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-          >
-            <Text style={styles.secondaryBtnText}>Share / Save PDF ({lastExport.referenceCode})</Text>
-          </Pressable>
-        )}
-      </Card>
-    </ScrollView>
+        </Card>
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.bg },
-  content: { padding: SPACING.lg, paddingBottom: SPACING.xxl },
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: SPACING.md,
-  },
-  backBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-  },
-  backBtnText: { fontSize: 13, fontWeight: '700', color: COLORS.text },
+  scroll: { flex: 1 },
+  content: { paddingHorizontal: SPACING.lg, paddingTop: 4, paddingBottom: SPACING.xxl },
   heroBox: {
-    height: 120,
+    height: 146,
     borderRadius: RADIUS.md,
     backgroundColor: COLORS.surfaceAlt,
     borderWidth: 1,
@@ -536,11 +554,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: SPACING.md,
-    padding: SPACING.md,
+    position: 'relative',
   },
-  heroModel: { fontSize: 26, fontWeight: '900', color: COLORS.accentDark, letterSpacing: 1 },
-  heroSub: { fontSize: 11, color: COLORS.textMuted, marginTop: 6, textAlign: 'center' },
-  productName: { fontSize: 22, fontWeight: '800', color: COLORS.text },
+  heroBadgeRow: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+  },
+  productName: { fontSize: 22, fontWeight: '900', color: COLORS.text },
   category: { fontSize: 13, fontWeight: '600', color: COLORS.textSecondary, marginTop: 2 },
   summary: { fontSize: 13, color: COLORS.textSecondary, lineHeight: 19, marginTop: SPACING.sm },
   specList: {
@@ -552,8 +573,68 @@ const styles = StyleSheet.create({
   },
   specRow: { flexDirection: 'row', justifyContent: 'space-between', gap: SPACING.sm },
   specLabel: { fontSize: 12, color: COLORS.textMuted },
-  specValue: { fontSize: 12, fontWeight: '600', color: COLORS.text, flex: 1, textAlign: 'right' },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  specValue: { fontSize: 12, fontWeight: '700', color: COLORS.text, flex: 1, textAlign: 'right' },
+  selectedChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: SPACING.md },
+  primaryBtn: {
+    backgroundColor: COLORS.accent,
+    borderRadius: RADIUS.pill,
+    minHeight: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryBtnFlex: {
+    flex: 1,
+    backgroundColor: COLORS.accent,
+    borderRadius: RADIUS.pill,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.md,
+  },
+  primaryBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', letterSpacing: 0.4 },
+  dualRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  outlineBtnHalf: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1.4,
+    borderColor: COLORS.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  outlineBtnFlex: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.md,
+  },
+  outlineBtnFull: {
+    minHeight: 44,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1.4,
+    borderColor: COLORS.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.md,
+  },
+  outlineBtnText: { fontSize: 13, fontWeight: '800', color: COLORS.text },
+  darkBtnHalf: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.text,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  darkBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', letterSpacing: 0.4 },
+  arNote: { fontSize: 11, color: COLORS.textMuted, marginTop: 8, lineHeight: 16 },
   statusRow: { flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.sm },
   progressBox: {
     backgroundColor: COLORS.surfaceAlt,
@@ -562,91 +643,50 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.sm,
     gap: 6,
   },
-  progressText: { fontSize: 13, fontWeight: '700', color: COLORS.text },
+  progressText: { fontSize: 12, fontWeight: '700', color: COLORS.text },
   progressTrack: {
-    height: 8,
+    height: 7,
     borderRadius: 4,
     backgroundColor: COLORS.border,
     overflow: 'hidden',
   },
-  progressFill: {
-    height: '100%',
-    backgroundColor: COLORS.accent,
-  },
+  progressFill: { height: '100%', backgroundColor: COLORS.accent },
   progressHint: { fontSize: 11, color: COLORS.textMuted, lineHeight: 15 },
   actionRow: { flexDirection: 'row', gap: SPACING.sm, alignItems: 'center' },
-  primaryBtnInline: {
-    flex: 1,
-    backgroundColor: COLORS.accent,
-    borderRadius: RADIUS.sm,
-    minHeight: 46,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: SPACING.md,
-  },
-  secondaryBtnInline: {
-    flex: 1,
-    backgroundColor: COLORS.surfaceAlt,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    borderRadius: RADIUS.sm,
-    minHeight: 46,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: SPACING.md,
-  },
   cancelBtn: {
-    minHeight: 46,
+    minHeight: 44,
     paddingHorizontal: SPACING.md,
-    borderRadius: RADIUS.sm,
+    borderRadius: RADIUS.pill,
     borderWidth: 1,
     borderColor: COLORS.borderStrong,
     backgroundColor: COLORS.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cancelBtnText: { fontSize: 13, fontWeight: '700', color: COLORS.text },
-  selectedChips: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.xs, marginBottom: SPACING.md },
-  primaryBtn: {
-    backgroundColor: COLORS.accent,
-    borderRadius: RADIUS.sm,
-    minHeight: 46,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-  darkBtn: {
-    backgroundColor: COLORS.text,
-    borderRadius: RADIUS.sm,
-    minHeight: 46,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  darkBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-  secondaryBtn: {
+  cancelBtnText: { fontSize: 12, fontWeight: '700', color: COLORS.text },
+  deleteBtn: {
     marginTop: SPACING.sm,
-    backgroundColor: COLORS.surfaceAlt,
+    minHeight: 40,
+    borderRadius: RADIUS.pill,
     borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    borderRadius: RADIUS.sm,
-    minHeight: 44,
+    borderColor: COLORS.dangerBorder,
+    backgroundColor: COLORS.dangerSoft,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: SPACING.md,
   },
-  secondaryBtnNoMargin: {
-    backgroundColor: COLORS.surfaceAlt,
+  deleteBtnText: { fontSize: 12, fontWeight: '700', color: COLORS.danger },
+  shareBtn: {
+    marginTop: SPACING.sm,
+    minHeight: 42,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.accentSoft,
     borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    borderRadius: RADIUS.sm,
-    minHeight: 46,
+    borderColor: COLORS.accentBorder,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: SPACING.md,
   },
-  secondaryBtnText: { fontSize: 13, fontWeight: '700', color: COLORS.text },
+  shareBtnText: { fontSize: 12, fontWeight: '800', color: COLORS.accent },
   disabledBtn: { opacity: 0.55 },
-  unavailableBox: { gap: SPACING.xs, marginBottom: SPACING.sm },
-  unavailableText: { fontSize: 12, color: COLORS.textSecondary, lineHeight: 17 },
-  pressed: { opacity: 0.75 },
+  pressed: { opacity: 0.78 },
 });

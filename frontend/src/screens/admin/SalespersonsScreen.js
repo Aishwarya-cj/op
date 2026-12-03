@@ -3,7 +3,7 @@ import {
   View, Text, TextInput, ScrollView, RefreshControl, Pressable, StyleSheet,
 } from 'react-native';
 import { adminApi } from '../../services/apiClient';
-import { Banner, EmptyState, ErrorState, LoadingState } from '../../components/Common';
+import { AppHeader, Banner, EmptyState, ErrorState, LoadingState } from '../../components/Common';
 import { PeopleIcon } from '../../components/Icons';
 import { DASH, SalespersonRow } from '../../components/DashboardWidgets';
 import { formatNumber } from '../../utils/format';
@@ -96,10 +96,11 @@ export function SalespersonsScreen({
       }
     >
       <View style={styles.inner}>
-        {/* Header */}
+        <AppHeader brandSuffix="analytics" style={styles.topHeader} />
         <View style={styles.header}>
-          <PeopleIcon color={DASH.textSub} size={18} />
-          <Text style={styles.headerTitle}>Salespersons</Text>
+          <Text style={styles.headerTitle}>
+            SALES <Text style={styles.headerTitleRed}>TEAM</Text>
+          </Text>
         </View>
 
         {/* Search Input */}
@@ -211,16 +212,22 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 480,
   },
+  topHeader: {
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    marginBottom: 4,
+  },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 14,
+    marginBottom: 12,
   },
   headerTitle: {
-    fontSize: 17,
-    fontWeight: '600',
+    fontSize: 20,
+    fontWeight: '900',
     color: DASH.text,
+    letterSpacing: 0.3,
+  },
+  headerTitleRed: {
+    color: DASH.blue,
   },
   searchBox: {
     flexDirection: 'row',
@@ -228,8 +235,8 @@ const styles = StyleSheet.create({
     backgroundColor: DASH.cardBg,
     borderWidth: 1,
     borderColor: DASH.border,
-    borderRadius: 10,
-    paddingHorizontal: 14,
+    borderRadius: 999,
+    paddingHorizontal: 16,
     marginBottom: 12,
   },
   searchInput: {
@@ -258,23 +265,23 @@ const styles = StyleSheet.create({
     borderColor: DASH.border,
   },
   pillSelected: {
-    backgroundColor: DASH.blueSoft,
-    borderColor: DASH.blueBorder,
+    backgroundColor: DASH.blue,
+    borderColor: DASH.blue,
   },
   pillText: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: 12,
+    fontWeight: '700',
     color: DASH.textSub,
   },
   pillTextSelected: {
-    color: DASH.blueDark,
-    fontWeight: '600',
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
   listCard: {
     backgroundColor: DASH.cardBg,
     borderWidth: 1,
     borderColor: DASH.border,
-    borderRadius: 14,
+    borderRadius: 18,
     overflow: 'hidden',
   },
   pressed: {

@@ -3,7 +3,7 @@ import {
   View, Text, ScrollView, RefreshControl, Pressable, BackHandler, StyleSheet,
 } from 'react-native';
 import { adminApi } from '../../services/apiClient';
-import { Banner, EmptyState, ErrorState, LoadingState } from '../../components/Common';
+import { AppHeader, Banner, EmptyState, ErrorState, LoadingState } from '../../components/Common';
 import {
   DASH, PeriodPills, SummaryKpiGrid, FeatureUsageCard, SalespersonRow,
 } from '../../components/DashboardWidgets';
@@ -95,17 +95,13 @@ export function CountryDetailScreen({
       }
     >
       <View style={styles.inner}>
-        {/* Back Header */}
-        <Pressable
-          onPress={onBack}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={`Back from ${countryName}`}
-          style={({ pressed }) => [styles.backHeader, pressed && styles.pressed]}
-        >
-          <Text style={styles.backArrow}>←</Text>
-          <Text style={styles.backTitle}>{countryName}</Text>
-        </Pressable>
+        <AppHeader
+          onBack={onBack}
+          backLabel={`Back from ${countryName}`}
+          brandSuffix="analytics"
+          style={styles.topHeader}
+        />
+        <Text style={styles.backTitle}>{countryName}</Text>
 
         {/* Date Filter Pills */}
         <PeriodPills
@@ -198,35 +194,29 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 480,
   },
-  backHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 8,
-    marginBottom: 14,
-    paddingVertical: 2,
-  },
-  backArrow: {
-    fontSize: 18,
-    color: DASH.text,
+  topHeader: {
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    marginBottom: 4,
   },
   backTitle: {
-    fontSize: 17,
-    fontWeight: '600',
+    fontSize: 20,
+    fontWeight: '900',
     color: DASH.text,
+    marginBottom: 12,
   },
   card: {
     backgroundColor: DASH.cardBg,
     borderWidth: 1,
     borderColor: DASH.border,
-    borderRadius: 14,
+    borderRadius: 18,
     padding: 16,
   },
   listCard: {
     backgroundColor: DASH.cardBg,
     borderWidth: 1,
     borderColor: DASH.border,
-    borderRadius: 14,
+    borderRadius: 18,
     overflow: 'hidden',
   },
   pressed: {

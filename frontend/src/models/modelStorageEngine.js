@@ -378,9 +378,29 @@ export function createModelStorageEngine({
     };
   }
 
+  // Deletes all locally downloaded GLB files, partial transfers, and manifest for a series.
+  // Never touches usage analytics, quotes, or accessory selections.
+  async function deleteSeriesModels(seriesId) {
+    const product = getProduct(seriesId);
+    const key = product?.id ?? seriesId;
+    if (activeDownloads.has(key)) {
+      throw new Error('Cancel the active download before deleting local models.');
+    }
+    if (product?.modelFiles) {
+      for (const entry of product.modelFiles) {
+        await fs.deleteAsync(filePath(key, entry.filename), { idempotent: true }).catch(() => {});
+        await fs.deleteAsync(partPath(key, entry.filename), { idempotent: true }).catch(() => {});
+      }
+    }
+    await fs.deleteAsync(manifestPath(key), { idempotent: true }).catch(() => {});
+    await fs.deleteAsync(seriesDir(key), { idempotent: true }).catch(() => {});
+    return getSeriesOfflineStatus(key);
+  }
+
   return {
     getSeriesOfflineStatus,
     downloadSeriesForeground,
+    deleteSeriesModels,
     resolveModelsFor3D,
     resolveModelsForAR,
     isDownloading: (seriesId) => activeDownloads.has(getProduct(seriesId)?.id ?? seriesId),

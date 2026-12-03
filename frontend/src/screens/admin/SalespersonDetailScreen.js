@@ -3,7 +3,7 @@ import {
   View, Text, ScrollView, RefreshControl, Pressable, BackHandler, StyleSheet,
 } from 'react-native';
 import { adminApi } from '../../services/apiClient';
-import { Banner, EmptyState, ErrorState, LoadingState } from '../../components/Common';
+import { AppHeader, Banner, EmptyState, ErrorState, LoadingState } from '../../components/Common';
 import { DASH, FeatureUsageCard, periodShortLabel } from '../../components/DashboardWidgets';
 import {
   formatDuration, formatNumber, formatRelativeDay, getInitials,
@@ -87,17 +87,12 @@ export function SalespersonDetailScreen({
       }
     >
       <View style={styles.inner}>
-        {/* Back Header */}
-        <Pressable
-          onPress={onBack}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Back to salespersons"
-          style={({ pressed }) => [styles.backHeader, pressed && styles.pressed]}
-        >
-          <Text style={styles.backArrow}>←</Text>
-          <Text style={styles.backTitle}>Salesperson</Text>
-        </Pressable>
+        <AppHeader
+          onBack={onBack}
+          backLabel="Back to salespersons"
+          brandSuffix="analytics"
+          style={styles.topHeader}
+        />
 
         {isOffline && (
           <Banner
@@ -193,35 +188,25 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 480,
   },
-  backHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 8,
-    marginBottom: 14,
-    paddingVertical: 2,
-  },
-  backArrow: {
-    fontSize: 18,
-    color: DASH.text,
-  },
-  backTitle: {
-    fontSize: 17,
-    fontWeight: '600',
-    color: DASH.text,
+  topHeader: {
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    marginBottom: 8,
   },
   card: {
     backgroundColor: DASH.cardBg,
     borderWidth: 1,
     borderColor: DASH.border,
-    borderRadius: 14,
+    borderRadius: 18,
     padding: 16,
   },
   profileCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: DASH.metricBg,
-    borderRadius: 14,
+    backgroundColor: DASH.cardBg,
+    borderWidth: 1,
+    borderColor: DASH.border,
+    borderRadius: 18,
     padding: 14,
     marginBottom: 12,
     gap: 12,
@@ -280,8 +265,10 @@ const styles = StyleSheet.create({
   },
   metricBox: {
     flex: 1,
-    backgroundColor: DASH.metricBg,
-    borderRadius: 12,
+    backgroundColor: DASH.cardBg,
+    borderWidth: 1,
+    borderColor: DASH.border,
+    borderRadius: 16,
     paddingHorizontal: 12,
     paddingVertical: 12,
     justifyContent: 'space-between',

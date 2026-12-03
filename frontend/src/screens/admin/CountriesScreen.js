@@ -3,7 +3,7 @@ import {
   View, Text, ScrollView, RefreshControl, Pressable, StyleSheet,
 } from 'react-native';
 import { adminApi } from '../../services/apiClient';
-import { Banner, EmptyState, ErrorState, LoadingState } from '../../components/Common';
+import { AppHeader, Banner, EmptyState, ErrorState, LoadingState } from '../../components/Common';
 import { GlobeIcon } from '../../components/Icons';
 import { DASH, PeriodPills } from '../../components/DashboardWidgets';
 import { formatBarDuration, formatNumber, formatPercent } from '../../utils/format';
@@ -79,10 +79,11 @@ export function CountriesScreen({
       }
     >
       <View style={styles.inner}>
-        {/* Header */}
+        <AppHeader brandSuffix="analytics" style={styles.topHeader} />
         <View style={styles.header}>
-          <GlobeIcon color={DASH.textSub} size={18} />
-          <Text style={styles.headerTitle}>Countries</Text>
+          <Text style={styles.headerTitle}>
+            ACTIVE <Text style={styles.headerTitleRed}>COUNTRIES</Text>
+          </Text>
         </View>
 
         {/* Date Filter Pills */}
@@ -176,22 +177,28 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 480,
   },
+  topHeader: {
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    marginBottom: 4,
+  },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 14,
+    marginBottom: 12,
   },
   headerTitle: {
-    fontSize: 17,
-    fontWeight: '600',
+    fontSize: 20,
+    fontWeight: '900',
     color: DASH.text,
+    letterSpacing: 0.3,
+  },
+  headerTitleRed: {
+    color: DASH.blue,
   },
   listCard: {
     backgroundColor: DASH.cardBg,
     borderWidth: 1,
     borderColor: DASH.border,
-    borderRadius: 14,
+    borderRadius: 18,
     overflow: 'hidden',
   },
   countryRow: {

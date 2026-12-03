@@ -437,6 +437,12 @@ export default function App() {
                 setActiveProductId(null);
                 setSalesTab('quotes');
               }}
+              onOpenProfile={() => {
+                setConfiguringProductId(null);
+                setViewing3D(null);
+                setActiveProductId(null);
+                setSalesTab('profile');
+              }}
             />
           ) : activeProductId ? (
             <ProductDetailScreen
