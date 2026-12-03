@@ -1,0 +1,46 @@
+export const COLORS = {
+  bg: '#F4F5F7',
+  surface: '#FFFFFF',
+  surfaceAlt: '#F9FAFB',
+  border: '#E5E7EB',
+  borderStrong: '#D1D5DB',
+  text: '#111827',
+  textSecondary: '#4B5563',
+  textMuted: '#6B7280',
+  accent: '#D90416',
+  accentDark: '#B00312',
+  accentSoft: '#FDF2F2',
+  accentBorder: '#F8C6CA',
+  success: '#15803D',
+  successSoft: '#ECFDF3',
+  successBorder: '#BBF7D0',
+  warning: '#B45309',
+  warningSoft: '#FFFBEB',
+  warningBorder: '#FDE68A',
+  danger: '#B91C1C',
+  dangerSoft: '#FEF2F2',
+  dangerBorder: '#FECACA',
+  neutralBadgeBg: '#F3F4F6',
+  neutralBadgeText: '#4B5563',
+  barTrack: '#ECEFF3',
+  barView3d: '#D90416',
+  barConfig: '#1F2937',
+  barHotspot: '#475569',
+  barAr: '#94A3B8',
+};
+
+export const SPACING = {
+  xs: 4,
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 20,
+  xxl: 24,
+};
+
+export const RADIUS = {
+  sm: 8,
+  md: 12,
+  lg: 16,
+  pill: 999,
+};
