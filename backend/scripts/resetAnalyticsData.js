@@ -37,51 +37,35 @@ export function resetAnalyticsDatabase(
   db.exec('BEGIN IMMEDIATE');
 
   try {
-    // Delete child records before their parent records.
-    counts.usage_events = db
-      .prepare('DELETE FROM usage_events')
-      .run().changes;
-
-    counts.sessions = db
-      .prepare('DELETE FROM sessions')
-      .run().changes;
+    // Delete analytics and session tokens in the 4-table daily_usage schema.
+    counts.daily_usage = hasTable('daily_usage')
+      ? db.prepare('DELETE FROM daily_usage').run().changes
+      : 0;
 
     counts.sync_batches = hasTable('sync_batches')
       ? db.prepare('DELETE FROM sync_batches').run().changes
       : 0;
 
-    counts.user_sessions = db
-      .prepare('DELETE FROM user_sessions')
-      .run().changes;
-
-    counts.admin_sessions = db
-      .prepare('DELETE FROM admin_sessions')
-      .run().changes;
+    counts.auth_sessions = hasTable('auth_sessions')
+      ? db.prepare('DELETE FROM auth_sessions').run().changes
+      : 0;
 
     if (includeAccounts) {
-      counts.users = db
-        .prepare('DELETE FROM users')
-        .run().changes;
-
-      counts.admin_accounts = db
-        .prepare('DELETE FROM admin_accounts')
+      counts.accounts = db
+        .prepare('DELETE FROM accounts')
         .run().changes;
     } else {
       // Preserve account definitions and clear login history.
       db
-        .prepare('UPDATE users SET last_login_at = NULL')
+        .prepare('UPDATE accounts SET last_login_at = NULL')
         .run();
 
-      db
-        .prepare('UPDATE admin_accounts SET last_login_at = NULL')
-        .run();
-
-      counts.users_preserved = db
-        .prepare('SELECT COUNT(*) AS c FROM users')
+      counts.salespersons_preserved = db
+        .prepare("SELECT COUNT(*) AS c FROM accounts WHERE role = 'salesperson'")
         .get().c;
 
-      counts.admin_accounts_preserved = db
-        .prepare('SELECT COUNT(*) AS c FROM admin_accounts')
+      counts.admins_preserved = db
+        .prepare("SELECT COUNT(*) AS c FROM accounts WHERE role = 'admin'")
         .get().c;
     }
 
@@ -163,7 +147,7 @@ if (isMain) {
     console.log(
       includeAccounts
         ? 'Accounts were deleted. Re-run setup:demo-admin and setup:demo-salespersons.'
-        : 'Preserved: users, admin_accounts, schema, and .env.'
+        : 'Preserved: accounts, schema, and .env.'
     );
   } catch (error) {
     console.error('Backend analytics reset failed:', error.message);

@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, Image, Pressable, ActivityIndicator, KeyboardAvoidingView,
-  ScrollView, Platform, Alert, StatusBar as RNStatusBar, StyleSheet,
+  ScrollView, Platform, Alert, StyleSheet,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { COLORS, RADIUS } from '../../theme';
 import { Banner, BrandWordmark } from '../../components/Common';
 import { IdBadgeIcon, LockIcon, EyeIcon } from '../../components/Icons';
 import { getProductImage } from '../../data/productImages';
+import { getSafeAreaInsets } from '../../utils/safeArea';
 import { authApi } from '../../services/apiClient';
 
 export function LoginScreen({ onSignedIn, notice, isOffline }) {
@@ -19,7 +20,7 @@ export function LoginScreen({ onSignedIn, notice, isOffline }) {
   const [authError, setAuthError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const topInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
+  const insets = getSafeAreaInsets();
 
   async function handleSignIn() {
     setFieldError('');
@@ -68,7 +69,7 @@ export function LoginScreen({ onSignedIn, notice, isOffline }) {
         bounces={false}
       >
         {/* Top Crimson Rounded Header matching Reference 1 */}
-        <View style={[styles.heroHeader, { paddingTop: topInset + 18 }]}>
+        <View style={[styles.heroHeader, { paddingTop: insets.top + 16 }]}>
           <View style={styles.welcomePill}>
             <View style={styles.welcomeDot} />
             <Text style={styles.welcomePillText}>WELCOME BACK</Text>
@@ -77,7 +78,7 @@ export function LoginScreen({ onSignedIn, notice, isOffline }) {
         </View>
 
         {/* Main White Body */}
-        <View style={styles.body}>
+        <View style={[styles.body, { paddingBottom: insets.bottom + 20 }]}>
           <View style={styles.brandBlock}>
             <BrandWordmark size={14.5} />
             <Text style={styles.tagline}>SMART SOLUTIONS</Text>

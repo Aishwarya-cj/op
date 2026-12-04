@@ -14,6 +14,7 @@ import {
   startSessionTracking, setTrackedUser, closeTrackedSession,
 } from './src/tracking/sessionTracking';
 import { resetLocalAnalyticsDatabase } from './src/storage/localDatabase';
+import { getSafeAreaInsets } from './src/utils/safeArea';
 import { COLORS, SPACING } from './src/theme';
 import { DASH } from './src/components/DashboardWidgets';
 import { SyncStatusBar } from './src/components/SyncStatusBar';
@@ -23,7 +24,7 @@ import {
 } from './src/storage/authStorage';
 import { reconcilePendingPdfAnalytics } from './src/services/pdfExportService';
 import {
-  BarChartIcon, GlobeIcon, HomeIcon, PeopleIcon, ProductsIcon, QuoteIcon,
+  BarChartIcon, GlobeIcon, PeopleIcon,
 } from './src/components/Icons';
 import { LoginScreen } from './src/screens/auth/LoginScreen';
 import { OverviewScreen } from './src/screens/admin/OverviewScreen';
@@ -32,13 +33,10 @@ import { SalespersonDetailScreen } from './src/screens/admin/SalespersonDetailSc
 import { CountriesScreen } from './src/screens/admin/CountriesScreen';
 import { CountryDetailScreen } from './src/screens/admin/CountryDetailScreen';
 import { TrackingPocScreen } from './src/screens/dev/TrackingPocScreen';
-import { SalespersonHomeScreen } from './src/screens/salesperson/SalespersonHomeScreen';
 import { CatalogueScreen } from './src/screens/salesperson/CatalogueScreen';
-import { ProductDetailScreen } from './src/screens/salesperson/ProductDetailScreen';
 import { ProductConfigScreen } from './src/screens/salesperson/ProductConfigScreen';
 import { Product3DViewerScreen } from './src/screens/salesperson/Product3DViewerScreen';
-import { QuotesScreen } from './src/screens/salesperson/QuotesScreen';
-import { SalespersonProfileScreen } from './src/screens/salesperson/SalespersonProfileScreen';
+import { SalespersonAccountModal } from './src/components/SalespersonAccountModal';
 
 const INITIAL_FILTERS = { period: 'last_7_days', country: null, subsidiary: null };
 
@@ -47,13 +45,6 @@ const ADMIN_TABS = [
   { key: 'overview', label: 'Overview', Icon: BarChartIcon },
   { key: 'salespersons', label: 'Salespersons', Icon: PeopleIcon },
   { key: 'countries', label: 'Countries', Icon: GlobeIcon },
-];
-
-const SALESPERSON_TABS = [
-  { key: 'home', label: 'Home', Icon: HomeIcon },
-  { key: 'products', label: 'Products', Icon: ProductsIcon },
-  { key: 'quotes', label: 'Quotes', Icon: QuoteIcon },
-  { key: 'profile', label: 'Profile', Icon: PeopleIcon },
 ];
 
 export default function App() {
@@ -71,12 +62,10 @@ export default function App() {
   const [selectedCountry, setSelectedCountry] = useState(null);
   const [showTrackingPoc, setShowTrackingPoc] = useState(false);
 
-  // Salesperson navigation state
-  const [salesTab, setSalesTab] = useState('home');
-  const [catalogueQuery, setCatalogueQuery] = useState('');
-  const [activeProductId, setActiveProductId] = useState(null);
+  // Salesperson navigation state (2-screen approved flow: Home -> Configure Product, plus 3D viewer)
   const [configuringProductId, setConfiguringProductId] = useState(null);
   const [viewing3D, setViewing3D] = useState(null); // { productId, selectedAccessoryIds } | null
+  const [accountSheetOpen, setAccountSheetOpen] = useState(false);
 
   const [autoSyncState, setAutoSyncState] = useState({
     message: 'Checking schedule...',
@@ -286,11 +275,9 @@ export default function App() {
     setSelectedCountry(null);
     setShowTrackingPoc(false);
     setAdminTab('overview');
-    setSalesTab('home');
-    setCatalogueQuery('');
-    setActiveProductId(null);
     setConfiguringProductId(null);
     setViewing3D(null);
+    setAccountSheetOpen(false);
     setSyncUploading(false);
     dismissSyncNotice();
     shownNoticeIdsRef.current.clear();
@@ -317,10 +304,9 @@ export default function App() {
     setAuthNotice('');
     setSession(next);
     setAdminTab('overview');
-    setSalesTab('home');
-    setActiveProductId(null);
     setConfiguringProductId(null);
     setViewing3D(null);
+    setAccountSheetOpen(false);
   }, []);
 
   const handleSignOut = useCallback(async () => {
@@ -360,11 +346,11 @@ export default function App() {
     }));
   }, []);
 
-  const topPadding = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
+  const insets = getSafeAreaInsets();
 
   if (booting) {
     return (
-      <SafeAreaView style={[styles.safe, { paddingTop: topPadding }]}>
+      <SafeAreaView style={[styles.safe, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         <StatusBar style="dark" />
         <View style={styles.bootWrap}>
           <Text style={styles.bootBrand}>SHARP</Text>
@@ -389,7 +375,7 @@ export default function App() {
 
   if (session.role === 'admin' && showTrackingPoc) {
     return (
-      <SafeAreaView style={[styles.safe, { paddingTop: topPadding }]}>
+      <SafeAreaView style={[styles.safe, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         <StatusBar style="dark" />
         <TrackingPocScreen
           autoSyncState={autoSyncState}
@@ -400,10 +386,12 @@ export default function App() {
     );
   }
 
-  // Salesperson Role Experience (preserved)
+  // Approved 2-screen Salesperson flow:
+  // Screenshot 1 (Home / Select Model) -> tap product image -> Screenshot 2 (Configure Product)
+  // Full-screen 3D opens from Configure Product (3D VIEW / expand) and returns to Configure Product.
   if (session.role === 'salesperson') {
     return (
-      <SafeAreaView style={[styles.safe, { paddingTop: topPadding }]}>
+      <SafeAreaView style={[styles.safe, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         <StatusBar style="dark" />
         <SyncStatusBar
           uploading={syncUploading}
@@ -415,7 +403,11 @@ export default function App() {
             <Product3DViewerScreen
               productId={viewing3D.productId}
               selectedAccessoryIds={viewing3D.selectedAccessoryIds}
-              onBack={() => setViewing3D(null)}
+              onBack={() => {
+                const returnId = viewing3D.productId;
+                setViewing3D(null);
+                setConfiguringProductId(returnId);
+              }}
               onConfigure={(id) => {
                 setViewing3D(null);
                 setConfiguringProductId(id);
@@ -430,104 +422,33 @@ export default function App() {
                 setConfiguringProductId(null);
                 setViewing3D({ productId: id, selectedAccessoryIds: ids });
               }}
-              onOpenQuotes={() => {
-                setConfiguringProductId(null);
-                setViewing3D(null);
-                setActiveProductId(null);
-                setSalesTab('quotes');
-              }}
-              onOpenProfile={() => {
-                setConfiguringProductId(null);
-                setViewing3D(null);
-                setActiveProductId(null);
-                setSalesTab('profile');
-              }}
-            />
-          ) : activeProductId ? (
-            <ProductDetailScreen
-              productId={activeProductId}
-              user={session.account}
-              onBack={() => setActiveProductId(null)}
-              onConfigure={(id) => setConfiguringProductId(id)}
-              onOpen3D={(id, ids) => setViewing3D({ productId: id, selectedAccessoryIds: ids })}
-              onOpenQuotes={() => {
-                setActiveProductId(null);
-                setViewing3D(null);
-                setSalesTab('quotes');
-              }}
-            />
-          ) : salesTab === 'home' ? (
-            <SalespersonHomeScreen
-              user={session.account}
-              isOffline={isOffline}
-              isOfflineSession={session.offline}
-              autoSyncState={autoSyncState}
-              onBrowseProducts={(query) => {
-                setCatalogueQuery(query ?? '');
-                setSalesTab('products');
-              }}
-              onOpenProduct={(id) => setActiveProductId(id)}
-              onOpenQuotes={() => setSalesTab('quotes')}
-            />
-          ) : salesTab === 'products' ? (
-            <CatalogueScreen
-              initialQuery={catalogueQuery}
-              onBack={() => setSalesTab('home')}
-              onOpenProfile={() => setSalesTab('profile')}
-              onOpenProduct={(id) => setActiveProductId(id)}
-            />
-          ) : salesTab === 'quotes' ? (
-            <QuotesScreen
-              user={session.account}
-              onBrowseProducts={() => setSalesTab('products')}
+              onOpenProfile={() => setAccountSheetOpen(true)}
             />
           ) : (
-            <SalespersonProfileScreen
-              user={session.account}
-              isOffline={isOffline}
-              isOfflineSession={session.offline}
-              autoSyncState={autoSyncState}
-              onSyncSnapshot={handleSyncSnapshot}
-              onSignOut={handleSignOut}
+            <CatalogueScreen
+              onBack={() => setAccountSheetOpen(true)}
+              onOpenProfile={() => setAccountSheetOpen(true)}
+              onOpenProduct={(id) => setConfiguringProductId(id)}
             />
           )}
         </View>
 
-        {!configuringProductId && !viewing3D && (
-          <View style={styles.tabBar} accessibilityRole="tablist">
-            {SALESPERSON_TABS.map(({ key, label, Icon }) => {
-              const active = salesTab === key && !activeProductId;
-              const color = active ? COLORS.accent : COLORS.textMuted;
-              return (
-                <Pressable
-                  key={key}
-                  onPress={() => {
-                    setViewing3D(null);
-                    setConfiguringProductId(null);
-                    setActiveProductId(null);
-                    setSalesTab(key);
-                  }}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: active }}
-                  accessibilityLabel={label}
-                  style={styles.tabItem}
-                >
-                  <Icon color={color} size={20} />
-                  <Text style={[styles.tabLabel, active && styles.tabLabelActive]} numberOfLines={1}>
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
+        <SalespersonAccountModal
+          visible={accountSheetOpen}
+          onClose={() => setAccountSheetOpen(false)}
+          user={session.account}
+          isOffline={isOffline}
+          autoSyncState={autoSyncState}
+          onSyncSnapshot={handleSyncSnapshot}
+          onSignOut={handleSignOut}
+        />
       </SafeAreaView>
     );
   }
 
   // Admin Analytics Dashboard (redesigned to match reference screenshots)
   return (
-    <SafeAreaView style={[styles.adminSafe, { paddingTop: topPadding }]}>
+    <SafeAreaView style={[styles.adminSafe, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
       <StatusBar style="dark" />
       <View style={styles.body}>
         {selectedSalespersonId ? (

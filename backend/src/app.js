@@ -10,7 +10,7 @@ import { createModelRouter } from './models/modelRoutes.js';
 // in-memory SQLite database. server.js only opens the real DB and listens.
 export function createApp({ db, config, getDatabaseStatus = () => ({}), now = () => Date.now(), modelsDir } = {}) {
   const app = express();
-  const saveBatch = createBatchSync(db);
+  const saveBatch = createBatchSync(db, { timezone: config.reportingTimezone });
   const auth = createAuthService(db, {
     sessionTtlMs: config.adminSessionTtlMs, demoEnabled: config.demoAdminEnabled, now,
   });

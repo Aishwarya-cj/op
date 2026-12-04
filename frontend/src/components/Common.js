@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, Image, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
 import { COLORS, RADIUS, SPACING } from '../theme';
 import { getProductImage } from '../data/productImages';
-import { BackChevronIcon, BellIcon, PeopleIcon } from './Icons';
+import { BackChevronIcon, BackArrowIcon, BellIcon, PeopleIcon } from './Icons';
 
 // Exact brand wordmark from the Stitch mobile references:
 // "asia" (crimson bold) + "business" (dark bold) + "solutions" (grey regular)
@@ -22,6 +22,7 @@ export function BrandWordmark({ size = 13.5 }) {
 export function SalesHeader({
   onBack,
   backLabel = 'Back',
+  backIcon = 'chevron',
   onPressNotifications,
   hasNotificationDot = true,
   onPressProfile,
@@ -38,7 +39,11 @@ export function SalesHeader({
             hitSlop={8}
             style={({ pressed }) => [styles.circleBtn, pressed && styles.pressed]}
           >
-            <BackChevronIcon color="#1F2937" size={16} />
+            {backIcon === 'arrow' ? (
+              <BackArrowIcon color="#1F2937" size={16} />
+            ) : (
+              <BackChevronIcon color="#1F2937" size={16} />
+            )}
           </Pressable>
         ) : (
           <View style={styles.circleSpacer} />

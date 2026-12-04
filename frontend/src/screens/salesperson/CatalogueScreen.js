@@ -55,7 +55,8 @@ export function CatalogueScreen({
     <View style={styles.screen}>
       <SalesHeader
         onBack={onBack}
-        backLabel="Back to home"
+        backLabel="Account and sign out"
+        backIcon="arrow"
         onPressNotifications={() => setNotifOpen(true)}
         hasNotificationDot={anyPendingDownload}
         onPressProfile={onOpenProfile}
@@ -166,13 +167,18 @@ export function CatalogueScreen({
                 pressed && styles.pressed,
               ]}
             >
-              <View style={styles.thumbContainer}>
+              <Pressable
+                onPress={() => onOpenProduct(item.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${item.modelNumber} configurator`}
+                style={({ pressed }) => [styles.thumbContainer, pressed && styles.pressed]}
+              >
                 <Image
                   source={getProductImage(item.id)}
                   style={styles.thumbImage}
                   resizeMode="contain"
                 />
-              </View>
+              </Pressable>
 
               <View style={styles.cardContent}>
                 <View style={styles.titleRow}>

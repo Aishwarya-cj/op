@@ -3,10 +3,10 @@
 import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { applyCoreSchema, applyAuthSchema } from '../src/db/schema.js';
+import { applySchema, applyEventToDayRecord } from '../src/db/schema.js';
 import { createApp } from '../src/app.js';
 import { ensureAdminAccount, ensureSalespersonAccount } from '../src/auth/authService.js';
-import { resolvePeriod, buildBuckets } from '../src/analytics/periods.js';
+import { resolvePeriod, buildBuckets, localDateKey } from '../src/analytics/periods.js';
 
 const TZ = 'Asia/Kolkata';
 // 2026-11-24 11:30 IST
@@ -23,27 +23,71 @@ function config(overrides = {}) {
 function freshDb() {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON;');
-  applyCoreSchema(db);
-  applyAuthSchema(db);
+  applySchema(db, { timezone: TZ });
   return db;
 }
 
+const sessionUsers = new WeakMap();
 function addUser(db, id, { name = id, country = 'India', subsidiary = 'Sharp India', role = 'salesperson', enabled = 1 } = {}) {
-  db.prepare('INSERT INTO users (user_id, name, country, subsidiary, enabled, role) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(id, name, country, subsidiary, enabled, role);
+  db.prepare('INSERT INTO accounts (user_id, role, name, country, subsidiary, enabled) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(id, role, name, country, subsidiary, enabled);
+}
+function ensureDailyRow(db, userId, date, timestamp) {
+  const user = db.prepare('SELECT country, subsidiary FROM accounts WHERE user_id = ?').get(userId);
+  db.prepare(`INSERT INTO daily_usage (user_id, date, country, subsidiary, updated_at)
+    VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, date) DO NOTHING`)
+    .run(userId, date, user.country, user.subsidiary, timestamp);
+  return db.prepare('SELECT * FROM daily_usage WHERE user_id = ? AND date = ?').get(userId, date);
 }
 function addSession(db, id, userId, startedAt, foregroundMs, endedAt = null) {
-  const user = db.prepare('SELECT country, subsidiary FROM users WHERE user_id = ?').get(userId);
-  db.prepare(`INSERT INTO sessions (session_id, user_id, device_id, country, subsidiary, started_at, ended_at,
-    foreground_duration_ms, revision, received_at) VALUES (?, ?, 'device-1', ?, ?, ?, ?, ?, 3, ?)`)
-    .run(id, userId, user.country, user.subsidiary, startedAt, endedAt, foregroundMs, startedAt);
+  if (!sessionUsers.has(db)) sessionUsers.set(db, new Map());
+  sessionUsers.get(db).set(id, userId);
+  const date = localDateKey(startedAt, TZ);
+  const row = ensureDailyRow(db, userId, date, startedAt);
+  const lastAct = !row.last_activity_at || startedAt > row.last_activity_at ? startedAt : row.last_activity_at;
+  db.prepare(`UPDATE daily_usage SET sessions_count = sessions_count + 1,
+    foreground_ms = foreground_ms + ?, last_activity_at = ?, updated_at = ?
+    WHERE user_id = ? AND date = ?`)
+    .run(foregroundMs, lastAct, startedAt, userId, date);
 }
 let eventCounter = 0;
 function addEvent(db, sessionId, type, feature, productId, occurredAt, durationMs = 0, details = {}) {
   eventCounter += 1;
-  db.prepare(`INSERT INTO usage_events (event_id, session_id, event_type, feature, product_id, occurred_at,
-    duration_ms, details_json, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(`e-${eventCounter}`, sessionId, type, feature, productId, occurredAt, durationMs, JSON.stringify(details), occurredAt);
+  const userId = sessionUsers.get(db)?.get(sessionId);
+  const date = localDateKey(occurredAt, TZ);
+  const row = ensureDailyRow(db, userId, date, occurredAt);
+  const syncState = JSON.parse(row.sync_state_json || '{}');
+  const day = {
+    ...row,
+    products: JSON.parse(row.products_json || '{}'),
+    accessories: JSON.parse(row.accessories_json || '{}'),
+    hotspots: JSON.parse(row.hotspots_json || '{}'),
+    syncState: {
+      sessions: syncState.sessions ?? {},
+      eventIds: syncState.eventIds ?? [],
+      exportIds: syncState.exportIds ?? [],
+    },
+  };
+  applyEventToDayRecord(day, {
+    event_id: `e-${eventCounter}`,
+    session_id: sessionId,
+    event_type: type,
+    feature,
+    product_id: productId,
+    occurred_at: occurredAt,
+    duration_ms: durationMs,
+    details,
+  });
+  db.prepare(`UPDATE daily_usage SET
+    view_3d_ms=?, view_3d_opens=?, config_ms=?, config_opens=?, config_changes=?, config_adds=?, config_removes=?,
+    hotspot_ms=?, hotspot_opens=?, ar_ms=?, ar_opens=?, pdf_exports=?, product_views=?,
+    products_json=?, accessories_json=?, hotspots_json=?, sync_state_json=?, last_activity_at=?, updated_at=?
+    WHERE user_id=? AND date=?`).run(
+    day.view_3d_ms, day.view_3d_opens, day.config_ms, day.config_opens, day.config_changes, day.config_adds, day.config_removes,
+    day.hotspot_ms, day.hotspot_opens, day.ar_ms, day.ar_opens, day.pdf_exports, day.product_views,
+    JSON.stringify(day.products), JSON.stringify(day.accessories), JSON.stringify(day.hotspots),
+    JSON.stringify(day.syncState), day.last_activity_at, occurredAt, userId, date
+  );
 }
 
 async function startServer(db, cfg = config()) {
@@ -100,12 +144,12 @@ describe('admin authentication and authorization', () => {
     const { body } = await login(base, { ...ADMIN, role: 'superuser' });
     const token = body.data.token;
     assert.equal((await api(base, token)('/admin/analytics/overview')).status, 200);
-    db.prepare("UPDATE admin_accounts SET role = 'viewer' WHERE email = ?").run(ADMIN.email);
+    db.prepare("UPDATE accounts SET role = 'salesperson' WHERE email = ?").run(ADMIN.email);
     try {
       assert.equal((await api(base, token)('/admin/analytics/overview')).status, 403);
       assert.equal((await login(base)).response.status, 401);
     } finally {
-      db.prepare("UPDATE admin_accounts SET role = 'admin' WHERE email = ?").run(ADMIN.email);
+      db.prepare("UPDATE accounts SET role = 'admin' WHERE email = ?").run(ADMIN.email);
     }
   });
 
@@ -131,8 +175,8 @@ describe('admin authentication and authorization', () => {
 
   test('admin sign-in does not create salesperson users, sessions or logins', async () => {
     await login(base);
-    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM users').get().c, 0);
-    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM sessions').get().c, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM accounts WHERE role = 'salesperson'").get().c, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM daily_usage').get().c, 0);
   });
 });
 

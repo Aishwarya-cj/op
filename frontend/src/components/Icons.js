@@ -162,6 +162,98 @@ export function BackChevronIcon({ color = '#1F2937', size = 18 }) {
   );
 }
 
+export function BackArrowIcon({ color = '#1F2937', size = 16 }) {
+  const head = size * 0.38;
+  return (
+    <View style={[styles.center, { width: size, height: size, flexDirection: 'row' }]}>
+      <View
+        style={{
+          width: head,
+          height: head,
+          borderLeftWidth: 1.8,
+          borderBottomWidth: 1.8,
+          borderColor: color,
+          transform: [{ rotate: '45deg' }, { translateX: 2 }],
+        }}
+      />
+      <View
+        style={{
+          width: size * 0.62,
+          height: 1.8,
+          borderRadius: 1,
+          backgroundColor: color,
+          marginLeft: -head * 0.55,
+        }}
+      />
+    </View>
+  );
+}
+
+export function DownloadIcon({ color = '#D91632', size = 13 }) {
+  return (
+    <View style={[styles.center, { width: size, height: size }]}>
+      {/* Arrow shaft */}
+      <View style={{ width: 1.7, height: size * 0.48, backgroundColor: color, marginBottom: -2.5 }} />
+      {/* Arrow head */}
+      <View
+        style={{
+          width: size * 0.38,
+          height: size * 0.38,
+          borderRightWidth: 1.7,
+          borderBottomWidth: 1.7,
+          borderColor: color,
+          transform: [{ rotate: '45deg' }],
+          marginBottom: 1.5,
+        }}
+      />
+      {/* Bottom tray */}
+      <View
+        style={{
+          width: size * 0.78,
+          height: 3.5,
+          borderLeftWidth: 1.6,
+          borderRightWidth: 1.6,
+          borderBottomWidth: 1.6,
+          borderBottomLeftRadius: 1.5,
+          borderBottomRightRadius: 1.5,
+          borderColor: color,
+        }}
+      />
+    </View>
+  );
+}
+
+export function TrashIcon({ color = '#D91632', size = 14 }) {
+  return (
+    <View style={[styles.center, { width: size, height: size }]}>
+      {/* Lid handle */}
+      <View style={{ width: size * 0.34, height: 1.6, borderRadius: 1, backgroundColor: color, marginBottom: 0.8 }} />
+      {/* Lid bar */}
+      <View style={{ width: size * 0.82, height: 1.6, borderRadius: 1, backgroundColor: color, marginBottom: 1.2 }} />
+      {/* Bin body */}
+      <View
+        style={{
+          width: size * 0.66,
+          height: size * 0.56,
+          borderLeftWidth: 1.5,
+          borderRightWidth: 1.5,
+          borderBottomWidth: 1.5,
+          borderBottomLeftRadius: 2,
+          borderBottomRightRadius: 2,
+          borderColor: color,
+          flexDirection: 'row',
+          justifyContent: 'space-evenly',
+          alignItems: 'center',
+          paddingVertical: 1.5,
+        }}
+      >
+        <View style={{ width: 1.2, height: '75%', backgroundColor: color }} />
+        <View style={{ width: 1.2, height: '75%', backgroundColor: color }} />
+      </View>
+    </View>
+  );
+}
+
 export function BellIcon({ color = '#1F2937', size = 18, hasDot = false, dotColor = '#E31837' }) {
   return (
     <View style={[styles.center, { width: size, height: size }]}>

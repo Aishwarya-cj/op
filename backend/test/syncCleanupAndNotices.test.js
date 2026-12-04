@@ -161,8 +161,10 @@ describe('post-acknowledgement local cleanup and preservation', () => {
     assert.equal(localDb.raw.prepare('SELECT COUNT(*) AS c FROM usage_events').get().c, 0);
     assert.equal(localDb.raw.prepare('SELECT COUNT(*) AS c FROM sessions').get().c, 0);
     assert.equal(localDb.raw.prepare('SELECT COUNT(*) AS c FROM daily_sync_outbox_v2').get().c, 0);
-    assert.equal(backendDb.prepare('SELECT COUNT(*) AS c FROM usage_events').get().c, 2);
-    assert.equal(backendDb.prepare('SELECT COUNT(*) AS c FROM sessions').get().c, 1);
+    const dayRow = backendDb.prepare('SELECT sessions_count, product_views, pdf_exports FROM daily_usage').get();
+    assert.equal(dayRow.sessions_count, 1);
+    assert.equal(dayRow.product_views, 1);
+    assert.equal(dayRow.pdf_exports, 1);
 
     // Preserved user data remains untouched.
     assert.equal(localDb.raw.prepare('SELECT COUNT(*) AS c FROM pdf_exports').get().c, 1);
@@ -222,8 +224,9 @@ describe('post-acknowledgement local cleanup and preservation', () => {
     assert.equal(localDb.raw.prepare('SELECT COUNT(*) AS c FROM usage_events').get().c, 0);
     assert.equal(localDb.raw.prepare('SELECT COUNT(*) AS c FROM sessions').get().c, 0);
     // Backend still has exactly 1 session and 1 event (no duplicates).
-    assert.equal(backendDb.prepare('SELECT COUNT(*) AS c FROM usage_events').get().c, 1);
-    assert.equal(backendDb.prepare('SELECT COUNT(*) AS c FROM sessions').get().c, 1);
+    const dayRow2 = backendDb.prepare('SELECT sessions_count, product_views FROM daily_usage').get();
+    assert.equal(dayRow2.sessions_count, 1);
+    assert.equal(dayRow2.product_views, 1);
   });
 
   test('active session continues after sync and in-flight events remain pending', async () => {

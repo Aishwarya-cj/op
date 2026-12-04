@@ -2,7 +2,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyCoreSchema, applyAuthSchema } from './schema.js';
+import { applySchema } from './schema.js';
+import { loadConfig } from '../config.js';
 
 // Always resolves to backend/data/analytics.db unless DATABASE_PATH is explicitly set.
 const defaultDatabasePath = fileURLToPath(
@@ -20,32 +21,18 @@ db.exec(`
   PRAGMA busy_timeout = 5000;
 `);
 
-// Idempotent: creates missing tables/columns/indexes only. Never drops data.
-applyCoreSchema(db);
-applyAuthSchema(db);
-
-// Sample identity for testing. This is not a real login.
-db.prepare(`
-  INSERT INTO users (
-    user_id, name, country, subsidiary
-  )
-  VALUES (?, ?, ?, ?)
-  ON CONFLICT(user_id) DO NOTHING
-`).run(
-  'salesperson-001',
-  'Test Salesperson',
-  'India',
-  'Test Subsidiary'
-);
+// Idempotent 4-table schema (accounts, auth_sessions, daily_usage, sync_batches)
+// with automatic one-time migration from the legacy 7-table schema if present.
+applySchema(db, { timezone: loadConfig().reportingTimezone });
 
 export function getDatabaseStatus() {
   return {
-    users: db.prepare('SELECT COUNT(*) AS count FROM users').get().count,
-    sessions: db.prepare('SELECT COUNT(*) AS count FROM sessions').get().count,
-    usageEvents: db.prepare(
-      'SELECT COUNT(*) AS count FROM usage_events'
-    ).get().count,
+    accounts: db.prepare('SELECT COUNT(*) AS count FROM accounts').get().count,
+    salespersons: db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE role = 'salesperson'").get().count,
+    admins: db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin'").get().count,
+    dailyUsageRows: db.prepare('SELECT COUNT(*) AS count FROM daily_usage').get().count,
+    syncBatches: db.prepare('SELECT COUNT(*) AS count FROM sync_batches').get().count,
   };
 }
 
-console.log('Analytics database ready.');
+console.log('Analytics database ready (4-table daily_usage schema).');

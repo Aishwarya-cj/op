@@ -6,16 +6,17 @@ import {
 import { getProductById } from '../../data/catalogue';
 import { getProductImage } from '../../data/productImages';
 import {
-  openConfiguration, closeFeature, getConfigurationSelection, setAccessorySelected,
+  openConfiguration, closeFeature, getConfigurationSelection, setAccessorySelected, recordProductView,
 } from '../../tracking/sessionTracking';
-import { generateConfigurationPdf, sharePdfFile } from '../../services/pdfExportService';
+import { recordRecentProduct } from '../../storage/localDatabase';
+import { generateConfigurationPdf, sharePdfFile, reconcilePendingPdfAnalytics } from '../../services/pdfExportService';
 import { launchNativeAr } from '../../services/nativeArBridge';
 import {
   getSeriesOfflineStatus, downloadSeriesForeground, deleteSeriesModels,
 } from '../../models/modelManager';
 import { Live3DPreview } from '../../components/Live3DPreview';
 import { SalesHeader } from '../../components/Common';
-import { Cube3DIcon, ArGogglesIcon, ExpandCornersIcon } from '../../components/Icons';
+import { Cube3DIcon, ArGogglesIcon, ExpandCornersIcon, DownloadIcon, TrashIcon } from '../../components/Icons';
 
 const UI = {
   bg: '#FAF8F6',
@@ -78,6 +79,7 @@ export function ProductConfigScreen({
 
   const closedRef = useRef(false);
   const mountedRef = useRef(true);
+  const recordedViewForRef = useRef(null);
   const downloadAbortRef = useRef(null);
   const previewRef = useRef(null);
 
@@ -107,6 +109,12 @@ export function ProductConfigScreen({
     closedRef.current = false;
     (async () => {
       try {
+        if (recordedViewForRef.current !== product.id) {
+          recordedViewForRef.current = product.id;
+          recordProductView(product.id).catch(() => {});
+          recordRecentProduct(user.user_id, product.id).catch(() => {});
+        }
+        reconcilePendingPdfAnalytics(user.user_id).catch(() => {});
         await openConfiguration(product.id);
         const [saved, disk] = await Promise.all([
           getConfigurationSelection(product.id, user.user_id),
@@ -378,13 +386,14 @@ export function ProductConfigScreen({
 
   return (
     <View style={styles.screen}>
-      {/* Exact Reference 3 Header: Back + asia business solutions + Notification Bell + Profile */}
+      {/* Exact Reference 2 Header: Back + asia business solutions + Notification Bell + Profile */}
       <SalesHeader
         onBack={handleBack}
-        backLabel="Back to product details"
+        backLabel="Back to home"
+        backIcon="chevron"
         onPressNotifications={() => setNotifOpen(true)}
         hasNotificationDot={!isReadyOffline}
-        onPressProfile={() => void closeAndNavigate(onOpenProfile)}
+        onPressProfile={onOpenProfile}
       />
 
       <ScrollView
@@ -393,7 +402,7 @@ export function ProductConfigScreen({
         scrollEnabled={!touching3D}
         showsVerticalScrollIndicator={false}
       >
-        {/* Heading Row matching Reference 3 */}
+        {/* Heading Row matching Screenshot 2 + Single Compact Download Control */}
         <View style={styles.headingWrap}>
           <Text style={styles.headingTitle}>
             CONFIGURE <Text style={styles.headingTitleRed}>PRODUCT</Text>
@@ -402,31 +411,58 @@ export function ProductConfigScreen({
           <View style={styles.modelRow}>
             <Text style={styles.modelName}>{product.modelNumber}</Text>
 
-            {isReadyOffline ? (
-              <View style={styles.availPill}>
-                <Text style={styles.availPillText}>Ready Offline</Text>
-              </View>
-            ) : downloading ? (
-              <Pressable
-                onPress={cancelActiveDownload}
-                accessibilityRole="button"
-                accessibilityLabel="Cancel download"
-                style={({ pressed }) => [styles.availPill, { backgroundColor: UI.amberBg, borderColor: '#F5D59C' }, pressed && styles.pressed]}
-              >
-                <Text style={[styles.availPillText, { color: UI.amberText }]}>Cancel</Text>
-              </Pressable>
-            ) : (
-              <Pressable
-                onPress={handleDownloadAll}
-                accessibilityRole="button"
-                accessibilityLabel={`Download all ${product.id} models`}
-                style={({ pressed }) => [styles.availPill, pressed && styles.pressed]}
-              >
-                <Text style={styles.availPillText}>
-                  {verifiedModelFiles > 0 ? `Download All (${verifiedModelFiles}/${totalModelFiles})` : 'Download All'}
-                </Text>
-              </Pressable>
-            )}
+            <View style={styles.seriesDownloadActions}>
+              {isReadyOffline ? (
+                <View style={[styles.downloadPill, styles.downloadPillReady]}>
+                  <Text style={styles.downloadReadyCheck}>✓</Text>
+                  <Text style={styles.downloadPillTextReady}>Ready offline</Text>
+                </View>
+              ) : downloading ? (
+                <Pressable
+                  onPress={cancelActiveDownload}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Cancel ${product.series} download`}
+                  style={({ pressed }) => [styles.downloadPill, styles.downloadPillActive, pressed && styles.pressed]}
+                >
+                  <Text style={styles.downloadPillTextActive}>
+                    {downloadProgress?.completedFiles ?? verifiedModelFiles}/{totalModelFiles} · Cancel
+                  </Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={handleDownloadAll}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Download all ${product.series} models`}
+                  style={({ pressed }) => [styles.downloadPill, pressed && styles.pressed]}
+                >
+                  <DownloadIcon color={UI.red} size={13} />
+                  <Text style={styles.downloadPillText}>
+                    {verifiedModelFiles > 0 ? `Download all (${verifiedModelFiles}/${totalModelFiles})` : 'Download all'}
+                  </Text>
+                </Pressable>
+              )}
+
+              {!downloading && (isReadyOffline || verifiedModelFiles > 0) && (
+                <Pressable
+                  onPress={handleDeleteModels}
+                  disabled={deletingModels}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Delete downloaded ${product.series} models`}
+                  hitSlop={6}
+                  style={({ pressed }) => [
+                    styles.deleteIconBtn,
+                    deletingModels && styles.disabledBtn,
+                    pressed && !deletingModels && styles.pressed,
+                  ]}
+                >
+                  {deletingModels ? (
+                    <ActivityIndicator size="small" color={UI.red} />
+                  ) : (
+                    <TrashIcon color={UI.red} size={14} />
+                  )}
+                </Pressable>
+              )}
+            </View>
           </View>
         </View>
 
@@ -725,18 +761,59 @@ const styles = StyleSheet.create({
     color: '#374151',
     letterSpacing: 0.3,
   },
-  availPill: {
+  seriesDownloadActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  deleteIconBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: UI.redSoft,
     borderWidth: 1,
     borderColor: UI.redBorder,
-    paddingHorizontal: 12,
-    paddingVertical: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  downloadPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: UI.redSoft,
+    borderWidth: 1,
+    borderColor: UI.redBorder,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
     borderRadius: 999,
   },
-  availPillText: {
+  downloadPillActive: {
+    backgroundColor: UI.amberBg,
+    borderColor: '#F5D59C',
+  },
+  downloadPillReady: {
+    backgroundColor: UI.greenBg,
+    borderColor: '#B8E5C9',
+  },
+  downloadPillText: {
     fontSize: 11,
     fontWeight: '700',
     color: UI.red,
+  },
+  downloadPillTextActive: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: UI.amberText,
+  },
+  downloadReadyCheck: {
+    fontSize: 11,
+    fontWeight: '900',
+    color: UI.greenText,
+  },
+  downloadPillTextReady: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: UI.greenText,
   },
   progressCard: {
     marginHorizontal: 18,

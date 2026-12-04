@@ -53,6 +53,13 @@ function civil(year, month, day) {
 }
 const civilKey = (c) => `${c.year}-${String(c.month).padStart(2, '0')}-${String(c.day).padStart(2, '0')}`;
 
+// Converts a UTC timestamp (ISO string or epoch ms) into YYYY-MM-DD in the reporting timezone.
+export function localDateKey(isoOrMs, timezone) {
+  const ms = typeof isoOrMs === 'number' ? isoOrMs : Date.parse(isoOrMs);
+  if (!Number.isFinite(ms)) throw new Error(`Invalid timestamp: ${isoOrMs}`);
+  return civilKey(zonedParts(ms, timezone));
+}
+
 // UTC instant of local midnight at the given civil date in the timezone.
 export function localMidnightUtc(year, month, day, timezone) {
   const c = civil(year, month, day);
@@ -122,10 +129,13 @@ export function buildBuckets(period, granularity) {
     const endMs = localMidnightUtc(next.year, next.month, next.day, period.timezone);
     if (endMs > period.start_ms) {
       const clippedStart = Math.max(startMs, period.start_ms);
+      const clippedEnd = Math.min(endMs, period.end_ms);
       buckets.push({
         key: civilKey(cursor), label: bucketLabel(cursor, granularity),
         start: new Date(clippedStart).toISOString(),
-        end: new Date(Math.min(endMs, period.end_ms)).toISOString(),
+        end: new Date(clippedEnd).toISOString(),
+        start_date: localDateKey(clippedStart, period.timezone),
+        end_date_inclusive: localDateKey(clippedEnd - 1, period.timezone),
       });
     }
     cursor = next;

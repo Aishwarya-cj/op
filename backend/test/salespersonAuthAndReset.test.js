@@ -142,7 +142,7 @@ describe('salesperson authentication, roles, and ownership-safe sync', () => {
       body: JSON.stringify({ email: 'hannah.reid@sharp.demo', password: 'Sales@123' }),
     });
     const token = (await loginRes.json()).data.token;
-    db.prepare("UPDATE users SET enabled = 0 WHERE user_id = 'sp-uk-001'").run();
+    db.prepare("UPDATE accounts SET enabled = 0 WHERE user_id = 'sp-uk-001'").run();
     try {
       const meRes = await fetch(`${base}/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
       assert.equal(meRes.status, 403);
@@ -153,7 +153,7 @@ describe('salesperson authentication, roles, and ownership-safe sync', () => {
       });
       assert.equal(retryLogin.status, 401);
     } finally {
-      db.prepare("UPDATE users SET enabled = 1 WHERE user_id = 'sp-uk-001'").run();
+      db.prepare("UPDATE accounts SET enabled = 1 WHERE user_id = 'sp-uk-001'").run();
     }
   });
 
@@ -213,18 +213,16 @@ describe('salesperson authentication, roles, and ownership-safe sync', () => {
     })).status, 200);
   });
 
-  test('backend fresh-start reset clears analytics/sessions/batches while preserving accounts by default', () => {
+  test('backend fresh-start reset clears daily_usage/auth_sessions/batches while preserving accounts by default', () => {
     const result = resetAnalyticsDatabase(db, { includeAccounts: false });
-    assert.equal(result.sessions >= 1, true);
-    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM sessions').get().c, 0);
-    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM usage_events').get().c, 0);
+    assert.equal(result.daily_usage >= 1, true);
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM daily_usage').get().c, 0);
     assert.equal(db.prepare('SELECT COUNT(*) AS c FROM sync_batches').get().c, 0);
-    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM user_sessions').get().c, 0);
-    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM admin_sessions').get().c, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM auth_sessions').get().c, 0);
     // Accounts preserved, login timestamps cleared
-    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM users').get().c, 2);
-    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM admin_accounts').get().c, 1);
-    assert.equal(db.prepare("SELECT last_login_at FROM users WHERE user_id = 'sp-in-001'").get().last_login_at, null);
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM accounts WHERE role = 'salesperson'").get().c, 2);
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM accounts WHERE role = 'admin'").get().c, 1);
+    assert.equal(db.prepare("SELECT last_login_at FROM accounts WHERE user_id = 'sp-in-001'").get().last_login_at, null);
   });
 });
 
