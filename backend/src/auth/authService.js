@@ -1,4 +1,5 @@
 import { scrypt, randomBytes, timingSafeEqual, createHash, randomUUID } from 'node:crypto';
+import { resolveRepo } from '../db/sqliteRepo.js';
 
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
@@ -70,9 +71,10 @@ const publicSalesperson = (row) => ({
   last_login_at: row.last_login_at ?? null,
 });
 
-export function createAuthService(db, {
+export function createAuthService(dbOrRepo, {
   sessionTtlMs, demoEnabled = false, now = () => Date.now(),
 }) {
+  const repo = resolveRepo(dbOrRepo);
   let dummyHash;
   const failures = new Map();
 
@@ -108,23 +110,20 @@ export function createAuthService(db, {
       && (account.is_demo !== 1 || demoEnabled);
   }
 
-  function issueSession(account) {
+  async function issueSession(account) {
     const token = randomBytes(32).toString('base64url');
     const issuedAt = new Date(now()).toISOString();
     const expiresAt = new Date(now() + sessionTtlMs).toISOString();
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ? OR revoked_at IS NOT NULL')
-        .run(new Date(now() - 24 * 60 * 60 * 1000).toISOString());
-      db.prepare(`INSERT INTO auth_sessions (token_hash, user_id, role, created_at, expires_at)
-        VALUES (?, ?, ?, ?, ?)`).run(digest(token), account.user_id, account.role, issuedAt, expiresAt);
-      db.prepare('UPDATE accounts SET last_login_at = ? WHERE user_id = ?')
-        .run(issuedAt, account.user_id);
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
+    const pruneBeforeIso = new Date(now() - 24 * 60 * 60 * 1000).toISOString();
+
+    await repo.createAuthSession({
+      token_hash: digest(token),
+      user_id: account.user_id,
+      role: account.role,
+      created_at: issuedAt,
+      expires_at: expiresAt,
+      pruneBeforeIso,
+    });
 
     if (account.role === 'admin') {
       const profile = publicAdmin({ ...account, last_login_at: issuedAt });
@@ -143,7 +142,7 @@ export function createAuthService(db, {
     const normalized = email.trim();
     const key = failureKey(normalized, ip);
     checkRateLimit(key);
-    const account = db.prepare("SELECT * FROM accounts WHERE email = ? COLLATE NOCASE AND role = 'admin'").get(normalized);
+    const account = await repo.getAccountByEmail(normalized, { role: 'admin' });
     let valid = false;
     if (account && account.password_hash) {
       valid = await verifyPassword(password, account.password_hash);
@@ -156,7 +155,7 @@ export function createAuthService(db, {
       throw new AuthError(401, 'invalid_credentials', 'Invalid email or password.');
     }
     failures.delete(key);
-    const session = issueSession(account);
+    const session = await issueSession(account);
     return { token: session.token, expires_at: session.expires_at, admin: session.admin };
   }
 
@@ -170,7 +169,7 @@ export function createAuthService(db, {
     const key = failureKey(normalized, ip);
     checkRateLimit(key);
 
-    const account = db.prepare('SELECT * FROM accounts WHERE email = ? COLLATE NOCASE').get(normalized);
+    const account = await repo.getAccountByEmail(normalized);
     if (account && account.password_hash) {
       const valid = await verifyPassword(password, account.password_hash);
       const allowed = account.role === 'admin' ? usableAdmin(account) : usableSalesperson(account);
@@ -188,63 +187,60 @@ export function createAuthService(db, {
     throw new AuthError(401, 'invalid_credentials', 'Invalid email or password.');
   }
 
-  function lookupSession(token) {
+  async function lookupSession(token) {
     if (typeof token !== 'string' || token.length < 20 || token.length > 200) {
       throw new AuthError(401, 'unauthenticated', 'Sign in to continue.');
     }
-    const row = db.prepare(`SELECT s.expires_at, s.revoked_at, s.role AS token_role, a.*
-      FROM auth_sessions s JOIN accounts a ON a.user_id = s.user_id
-      WHERE s.token_hash = ?`).get(digest(token));
-    if (!row || row.revoked_at) throw new AuthError(401, 'unauthenticated', 'Sign in to continue.');
-    if (Date.parse(row.expires_at) <= now()) {
+    const session = await repo.getAuthSessionWithAccount(digest(token));
+    if (!session || session.revoked_at) throw new AuthError(401, 'unauthenticated', 'Sign in to continue.');
+    if (Date.parse(session.expires_at) <= now()) {
       throw new AuthError(401, 'session_expired', 'Your session expired. Sign in again.');
     }
-    return row;
+    return session;
   }
 
-  function authenticate(token) {
-    const row = lookupSession(token);
-    if (row.token_role !== 'admin') {
+  async function authenticate(token) {
+    const session = await lookupSession(token);
+    if (session.token_role !== 'admin') {
       throw new AuthError(401, 'unauthenticated', 'Sign in to continue.');
     }
-    if (!usableAdmin(row)) {
+    if (!usableAdmin(session.account)) {
       throw new AuthError(403, 'forbidden', 'This account cannot access admin analytics.');
     }
-    return { admin: publicAdmin(row), expires_at: row.expires_at };
+    return { admin: publicAdmin(session.account), expires_at: session.expires_at };
   }
 
-  function authenticateUser(token) {
-    const row = lookupSession(token);
-    if (row.token_role !== 'salesperson') {
+  async function authenticateUser(token) {
+    const session = await lookupSession(token);
+    if (session.token_role !== 'salesperson') {
       throw new AuthError(401, 'unauthenticated', 'Sign in to continue.');
     }
-    if (!usableSalesperson(row)) {
+    if (!usableSalesperson(session.account)) {
       throw new AuthError(403, 'forbidden', 'This salesperson account is disabled or unavailable.');
     }
-    return { user: publicSalesperson(row), expires_at: row.expires_at };
+    return { user: publicSalesperson(session.account), expires_at: session.expires_at };
   }
 
-  function authenticateAny(token) {
-    const row = lookupSession(token);
-    if (row.token_role === 'admin') {
-      if (!usableAdmin(row)) {
+  async function authenticateAny(token) {
+    const session = await lookupSession(token);
+    if (session.token_role === 'admin') {
+      if (!usableAdmin(session.account)) {
         throw new AuthError(403, 'forbidden', 'This account cannot access admin analytics.');
       }
-      const profile = publicAdmin(row);
-      return { role: 'admin', account: profile, admin: profile, expires_at: row.expires_at };
+      const profile = publicAdmin(session.account);
+      return { role: 'admin', account: profile, admin: profile, expires_at: session.expires_at };
     }
-    if (!usableSalesperson(row)) {
+    if (!usableSalesperson(session.account)) {
       throw new AuthError(403, 'forbidden', 'This salesperson account is disabled or unavailable.');
     }
-    const profile = publicSalesperson(row);
-    return { role: 'salesperson', account: profile, user: profile, expires_at: row.expires_at };
+    const profile = publicSalesperson(session.account);
+    return { role: 'salesperson', account: profile, user: profile, expires_at: session.expires_at };
   }
 
-  function logout(token) {
+  async function logout(token) {
     if (typeof token !== 'string' || !token) return;
     const revokedAt = new Date(now()).toISOString();
-    db.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL')
-      .run(revokedAt, digest(token));
+    await repo.revokeAuthSession(digest(token), revokedAt);
   }
 
   return { login, loginAccount, authenticate, authenticateUser, authenticateAny, logout };
@@ -256,39 +252,53 @@ export function bearerToken(req) {
   return match ? match[1] : null;
 }
 
-// Idempotent creation of an admin account. Used by scripts/setupDemoAdmin.js.
-export async function ensureAdminAccount(db, {
+// Idempotent creation of an admin account. Used by scripts/setupDemoAdmin.js and Lambda cold-start seeding.
+export async function ensureAdminAccount(dbOrRepo, {
   email, password, name, country, isDemo, now = () => Date.now(),
 }) {
-  const existing = db.prepare('SELECT user_id FROM accounts WHERE email = ? COLLATE NOCASE').get(email);
+  const repo = resolveRepo(dbOrRepo);
+  const existing = await repo.getAccountByEmail(email);
   if (existing) return { created: false, admin_id: existing.user_id };
   const adminId = `admin-${randomUUID()}`;
   const passwordHash = await hashPassword(password);
-  const result = db.prepare(`INSERT INTO accounts
-    (user_id, role, email, name, country, subsidiary, password_hash, is_demo, enabled, created_at)
-    VALUES (?, 'admin', ?, ?, ?, '', ?, ?, 1, ?) ON CONFLICT(user_id) DO NOTHING`)
-    .run(adminId, email, name, country, passwordHash, isDemo ? 1 : 0, new Date(now()).toISOString());
-  if (result.changes === 0) {
-    const row = db.prepare('SELECT user_id FROM accounts WHERE email = ? COLLATE NOCASE').get(email);
-    return { created: false, admin_id: row.user_id };
-  }
-  return { created: true, admin_id: adminId };
+  const res = await repo.putAccountIfAbsent({
+    user_id: adminId,
+    role: 'admin',
+    email,
+    name,
+    country,
+    subsidiary: '',
+    password_hash: passwordHash,
+    is_demo: isDemo ? 1 : 0,
+    enabled: 1,
+    created_at: new Date(now()).toISOString(),
+  });
+  return { created: res.created, admin_id: res.user_id };
 }
 
-// Idempotent creation of a salesperson account. Used by scripts/setupDemoSalespersons.js.
-export async function ensureSalespersonAccount(db, {
+// Idempotent creation of a salesperson account. Used by scripts/setupDemoSalespersons.js and Lambda cold-start seeding.
+export async function ensureSalespersonAccount(dbOrRepo, {
   userId, email, password, name, country, subsidiary, isDemo = false, now = () => Date.now(),
 }) {
-  const existingById = db.prepare('SELECT user_id FROM accounts WHERE user_id = ?').get(userId);
+  const repo = resolveRepo(dbOrRepo);
+  const existingById = await repo.getAccountById(userId);
   if (existingById) return { created: false, user_id: existingById.user_id };
-  const existingByEmail = db.prepare('SELECT user_id FROM accounts WHERE email = ? COLLATE NOCASE').get(email);
-  if (existingByEmail) return { created: false, user_id: existingByEmail.user_id };
-
+  if (email) {
+    const existingByEmail = await repo.getAccountByEmail(email);
+    if (existingByEmail) return { created: false, user_id: existingByEmail.user_id };
+  }
   const passwordHash = await hashPassword(password);
-  const result = db.prepare(`INSERT INTO accounts
-    (user_id, role, email, name, country, subsidiary, password_hash, is_demo, enabled, created_at)
-    VALUES (?, 'salesperson', ?, ?, ?, ?, ?, ?, 1, ?)
-    ON CONFLICT(user_id) DO NOTHING`)
-    .run(userId, email, name, country, subsidiary, passwordHash, isDemo ? 1 : 0, new Date(now()).toISOString());
-  return { created: result.changes > 0, user_id: userId };
+  const res = await repo.putAccountIfAbsent({
+    user_id: userId,
+    role: 'salesperson',
+    email,
+    name,
+    country,
+    subsidiary,
+    password_hash: passwordHash,
+    is_demo: isDemo ? 1 : 0,
+    enabled: 1,
+    created_at: new Date(now()).toISOString(),
+  });
+  return { created: res.created, user_id: res.user_id };
 }

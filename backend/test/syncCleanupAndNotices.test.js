@@ -110,7 +110,7 @@ function insertLocalEvent(localDb, {
 function makeOkFetch(saveBatch, userIdForAuth) {
   return async (url, options) => {
     const body = JSON.parse(options.body);
-    const ack = saveBatch(body, { authenticatedUserId: userIdForAuth() });
+    const ack = await saveBatch(body, { authenticatedUserId: userIdForAuth() });
     return { ok: true, status: 200, json: async () => ack };
   };
 }
@@ -198,7 +198,7 @@ describe('post-acknowledgement local cleanup and preservation', () => {
       fetchRequest: async (url, options) => {
         callCount += 1;
         const body = JSON.parse(options.body);
-        const ack = saveBatch(body, { authenticatedUserId: 'sp-a' });
+        const ack = await saveBatch(body, { authenticatedUserId: 'sp-a' });
         if (callCount === 1) {
           // Backend committed, but phone lost connection before reading the response.
           throw new Error('Network connection lost');
@@ -249,7 +249,7 @@ describe('post-acknowledgement local cleanup and preservation', () => {
       getAuthContext: async () => ({ userId: 'sp-a', token: 'tok-a' }),
       fetchRequest: async (url, options) => {
         const body = JSON.parse(options.body);
-        const ack = saveBatch(body, { authenticatedUserId: 'sp-a' });
+        const ack = await saveBatch(body, { authenticatedUserId: 'sp-a' });
         // Simulate salesperson generating a new event AND bumping session revision while request is in flight!
         insertLocalEvent(localDb, { id: 'ev-inflight', sessionId: 'sess-active', occurredAt: '2026-12-02T05:02:00.000Z' });
         localDb.raw.prepare("UPDATE sessions SET foreground_duration_ms = 45000, revision = 3 WHERE session_id = 'sess-active'").run();
@@ -295,7 +295,7 @@ describe('post-acknowledgement local cleanup and preservation', () => {
       getAuthContext: async () => currentUser,
       fetchRequest: async (url, options) => {
         const body = JSON.parse(options.body);
-        const ack = saveBatch(body, { authenticatedUserId: 'sp-a' });
+        const ack = await saveBatch(body, { authenticatedUserId: 'sp-a' });
         // Account switches to User B while User A's upload is still in flight!
         currentUser = { userId: 'sp-b', token: 'tok-b' };
         return { ok: true, status: 200, json: async () => ack };
@@ -373,7 +373,7 @@ describe('sync progress events, quiet routine checks, retry deduplication, and b
       fetchRequest: async (url, options) => {
         if (mode === 'fail') throw new Error('Backend unreachable');
         if (mode === 'reauth') return { ok: false, status: 401, json: async () => ({ error: 'Expired' }) };
-        const ack = saveBatch(JSON.parse(options.body), { authenticatedUserId: 'sp-a' });
+        const ack = await saveBatch(JSON.parse(options.body), { authenticatedUserId: 'sp-a' });
         return { ok: true, status: 200, json: async () => ack };
       },
     });

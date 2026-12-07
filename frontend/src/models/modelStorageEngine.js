@@ -178,7 +178,7 @@ export function createModelStorageEngine({
         const destUri = filePath(key, remote.filename);
         await fs.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
 
-        const remoteUrl = `${apiBase}${remote.downloadPath}`;
+        const remoteUrl = remote.downloadUrl || `${apiBase}${remote.downloadPath}`;
         let activeResumable = null;
         const cancelTransfer = () => {
           if (activeResumable) {

@@ -35,12 +35,12 @@ export function createAuthRouter({ auth }) {
   }));
 
   router.get('/me', handle(async (req) => {
-    const session = auth.authenticateAny(bearerToken(req));
+    const session = await auth.authenticateAny(bearerToken(req));
     return { status: 'ok', data: session };
   }));
 
   router.post('/logout', handle(async (req) => {
-    auth.logout(bearerToken(req));
+    await auth.logout(bearerToken(req));
     return { status: 'ok', data: { signed_out: true } };
   }));
 

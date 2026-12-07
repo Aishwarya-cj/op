@@ -29,7 +29,7 @@ test('Simplified schema creates strictly 4 tables and rolls multi-session multi-
   const saveBatch = createBatchSync(db, { timezone: TZ });
 
   // Day 1 (2026-12-03 IST): Session 1 syncs while open (rev 1, 30s) + 3D view + PDF
-  saveBatch({
+  await saveBatch({
     schema_version: 1,
     batch_id: 'b-day1-1',
     device_id: 'dev-1',
@@ -48,7 +48,7 @@ test('Simplified schema creates strictly 4 tables and rolls multi-session multi-
   }, { authenticatedUserId: 'sp-1' });
 
   // Day 1 (2026-12-03 IST): Session 1 closes (rev 2, 90s -> +60s delta, +0 sessions!) + Session 2 (40s)
-  saveBatch({
+  await saveBatch({
     schema_version: 1,
     batch_id: 'b-day1-2',
     device_id: 'dev-1',
@@ -72,7 +72,7 @@ test('Simplified schema creates strictly 4 tables and rolls multi-session multi-
   }, { authenticatedUserId: 'sp-1' });
 
   // Day 2 (2026-12-04 IST): Session 3 (50s)
-  saveBatch({
+  await saveBatch({
     schema_version: 1,
     batch_id: 'b-day2-1',
     device_id: 'dev-1',

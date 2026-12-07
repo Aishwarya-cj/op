@@ -1,0 +1,275 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Sharp Digital Product Catalogue serverless backend (HTTP API + Lambda + 4-table DynamoDB daily_usage schema + S3 3D models).
+
+Parameters:
+  Stage:
+    Type: String
+    Default: prod
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Deployment stage identifier used for resource naming.
+
+  ReportingTimezone:
+    Type: String
+    Default: Asia/Kolkata
+    Description: IANA timezone used to assign synced sessions and events to local calendar dates.
+
+  AdminSessionTtlMinutes:
+    Type: Number
+    Default: 480
+    MinValue: 5
+    MaxValue: 10080
+    Description: Bearer session lifetime in minutes (default 8 hours).
+
+  EnableDemoAdmin:
+    Type: String
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Allow seeded demo accounts (admin@sharp.demo and demo salespersons) to sign in.
+
+  AutoSeedDemoAccounts:
+    Type: String
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Idempotently create the demo admin and 3 demo salesperson accounts on first Lambda cold start.
+
+  DemoAdminPassword:
+    Type: String
+    Default: Admin@123
+    NoEcho: true
+    Description: Password for seeded demo admin account (override via GitHub Secrets).
+
+  DemoSalespersonPassword:
+    Type: String
+    Default: Sales@123
+    NoEcho: true
+    Description: Password for seeded demo salesperson accounts (override via GitHub Secrets).
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures:
+      - arm64
+    MemorySize: 512
+    Timeout: 30
+
+Resources:
+  SharpHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Name: !Sub '${AWS::StackName}-api'
+      StageName: $default
+      CorsConfiguration:
+        AllowOrigins:
+          - '*'
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+          - X-Sync-Source
+        MaxAge: 3600
+
+  # Table 1: Unified accounts (admin + salesperson)
+  AccountsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-accounts'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: email_lower
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: EmailIndex
+          KeySchema:
+            - AttributeName: email_lower
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  # Table 2: Bearer token sessions with automatic DynamoDB TTL cleanup
+  AuthSessionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-auth-sessions'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: token_hash
+          AttributeType: S
+      KeySchema:
+        - AttributeName: token_hash
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl_epoch
+        Enabled: true
+
+  # Table 3: Core analytics table — strictly 1 item per (user_id, date)
+  DailyUsageTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-daily-usage'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: date
+          AttributeType: S
+        - AttributeName: entity_type
+          AttributeType: S
+        - AttributeName: date_user
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+        - AttributeName: date
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: DateIndex
+          KeySchema:
+            - AttributeName: entity_type
+              KeyType: HASH
+            - AttributeName: date_user
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # Table 4: Idempotent sync batch receipts
+  SyncBatchesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-sync-batches'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: batch_id
+          AttributeType: S
+        - AttributeName: entity_type
+          AttributeType: S
+        - AttributeName: received_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: batch_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: LatestBatchIndex
+          KeySchema:
+            - AttributeName: entity_type
+              KeyType: HASH
+            - AttributeName: received_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # Private S3 bucket for 3D GLB assets (served via short-lived presigned URLs)
+  ModelsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${AWS::StackName}-models-${AWS::AccountId}-${AWS::Region}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins:
+              - '*'
+            AllowedMethods:
+              - GET
+              - HEAD
+            AllowedHeaders:
+              - '*'
+            MaxAge: 3600
+
+  # Express API running inside AWS Lambda via serverless-http
+  SharpApiFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: makefile
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api'
+      CodeUri: ../../backend
+      Handler: lambda.handler
+      Description: !Sub 'Sharp Digital Product Catalogue API (${Stage})'
+      Environment:
+        Variables:
+          DATABASE_ENGINE: dynamodb
+          REPORTING_TIMEZONE: !Ref ReportingTimezone
+          ADMIN_SESSION_TTL_MINUTES: !Ref AdminSessionTtlMinutes
+          ENABLE_DEMO_ADMIN: !Ref EnableDemoAdmin
+          AUTO_SEED_DEMO_ACCOUNTS: !Ref AutoSeedDemoAccounts
+          DEMO_ADMIN_PASSWORD: !Ref DemoAdminPassword
+          DEMO_SALESPERSON_PASSWORD: !Ref DemoSalespersonPassword
+          ACCOUNTS_TABLE: !Ref AccountsTable
+          AUTH_SESSIONS_TABLE: !Ref AuthSessionsTable
+          DAILY_USAGE_TABLE: !Ref DailyUsageTable
+          SYNC_BATCHES_TABLE: !Ref SyncBatchesTable
+          MODELS_S3_BUCKET: !Ref ModelsBucket
+          MODELS_S3_PREFIX: models
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AccountsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AuthSessionsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DailyUsageTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SyncBatchesTable
+        - S3ReadPolicy:
+            BucketName: !Ref ModelsBucket
+      Events:
+        RootRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SharpHttpApi
+            Path: /
+            Method: ANY
+        ProxyRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SharpHttpApi
+            Path: /{proxy+}
+            Method: ANY
+
+Outputs:
+  ApiEndpoint:
+    Description: Public HTTPS API Gateway URL to configure in frontend/src/sync/syncConfig.js
+    Value: !Sub 'https://${SharpHttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+
+  ModelsBucketName:
+    Description: Private S3 bucket holding BP-15C GLB models
+    Value: !Ref ModelsBucket
+
+  AccountsTableName:
+    Description: DynamoDB Accounts table name
+    Value: !Ref AccountsTable
+
+  AuthSessionsTableName:
+    Description: DynamoDB AuthSessions table name
+    Value: !Ref AuthSessionsTable
+
+  DailyUsageTableName:
+    Description: DynamoDB DailyUsage table name (1 item per salesperson per day)
+    Value: !Ref DailyUsageTable
+
+  SyncBatchesTableName:
+    Description: DynamoDB SyncBatches table name
+    Value: !Ref SyncBatchesTable

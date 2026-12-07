@@ -3,10 +3,12 @@ import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, statSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
-// Authoritative mapping of the BP-15C printer series to its four GLB assets in
-// backend/models/. All four files share one real-world meter coordinate space
-// with embedded accessory mounting positions.
+// Authoritative mapping of the BP-15C printer series to its four GLB assets.
+// Locally served from backend/models/; on AWS Lambda served from private S3
+// via short-lived presigned GET URLs (direct downloadUrl + 302 redirect).
 export const MODEL_SERIES = {
   'BP-15C': {
     seriesId: 'BP-15C',
@@ -46,6 +48,7 @@ export const MODEL_SERIES = {
 };
 
 const DEFAULT_MODELS_DIR = fileURLToPath(new URL('../../models', import.meta.url));
+const S3_HEAD_CACHE_TTL_MS = 5 * 60 * 1000;
 
 function resolveSeries(rawId) {
   const id = String(rawId ?? '').trim();
@@ -53,11 +56,25 @@ function resolveSeries(rawId) {
   return Object.values(MODEL_SERIES).find((s) => s.legacyIds?.includes(id)) ?? null;
 }
 
-export function createModelRouter({ modelsDir = DEFAULT_MODELS_DIR } = {}) {
+export function createModelRouter({
+  modelsDir = DEFAULT_MODELS_DIR,
+  s3Client = null,
+  s3Bucket = null,
+  s3Prefix = 'models',
+  presignUrl = null,
+  presignExpiresInSeconds = 3600,
+} = {}) {
   const router = express.Router();
-  const digestCache = new Map(); // filename -> { mtimeMs, size, sha256 }
+  const digestCache = new Map(); // local filename -> { mtimeMs, size, sha256 }
+  const s3HeadCache = new Map(); // s3Key -> { checkedAt, info }
+  const useS3 = Boolean(s3Bucket && s3Client);
+  const cleanPrefix = String(s3Prefix ?? 'models').replace(/^\/+|\/+$/g, '');
 
-  function inspectFile(filename) {
+  function objectKey(seriesId, filename) {
+    return cleanPrefix ? `${cleanPrefix}/${seriesId}/${filename}` : `${seriesId}/${filename}`;
+  }
+
+  function inspectLocalFile(filename) {
     const filePath = join(modelsDir, filename);
     if (!existsSync(filePath)) return null;
     const stats = statSync(filePath);
@@ -72,67 +89,152 @@ export function createModelRouter({ modelsDir = DEFAULT_MODELS_DIR } = {}) {
     return { filePath, size: stats.size, sha256 };
   }
 
-  // Returns the authoritative manifest (filenames, sizes, SHA-256 digests, download paths)
-  // for a printer series so the mobile app can verify downloads and reuse valid local files.
-  router.get('/:seriesId/manifest', (req, res) => {
-    const series = resolveSeries(req.params.seriesId);
-    if (!series) {
-      return res.status(404).json({ status: 'error', code: 'not_found', error: 'Model series not found.' });
+  async function inspectS3File(seriesId, filename) {
+    const key = objectKey(seriesId, filename);
+    const cached = s3HeadCache.get(key);
+    if (cached && Date.now() - cached.checkedAt < S3_HEAD_CACHE_TTL_MS) {
+      return cached.info;
     }
-    const files = series.files.map((entry) => {
-      const info = inspectFile(entry.filename);
-      return {
-        ...entry,
-        available: Boolean(info),
-        sizeBytes: info?.size ?? 0,
-        sha256: info?.sha256 ?? null,
-        downloadPath: `/models/${encodeURIComponent(series.seriesId)}/files/${encodeURIComponent(entry.filename)}`,
-      };
+    try {
+      const head = await s3Client.send(new HeadObjectCommand({
+        Bucket: s3Bucket,
+        Key: key,
+      }));
+      const size = Number(head.ContentLength ?? 0);
+      if (size < 20) {
+        s3HeadCache.set(key, { checkedAt: Date.now(), info: null });
+        return null;
+      }
+      const sha256 = head.Metadata?.sha256
+        ?? (typeof head.ETag === 'string' ? head.ETag.replace(/"/g, '') : null);
+      const info = { key, size, sha256 };
+      s3HeadCache.set(key, { checkedAt: Date.now(), info });
+      return info;
+    } catch (error) {
+      const code = error?.name ?? error?.Code;
+      const status = error?.$metadata?.httpStatusCode;
+      if (code === 'NotFound' || code === 'NoSuchKey' || status === 404) {
+        s3HeadCache.set(key, { checkedAt: Date.now(), info: null });
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async function buildPresignedUrl(seriesId, filename) {
+    const key = objectKey(seriesId, filename);
+    if (typeof presignUrl === 'function') {
+      return presignUrl({ bucket: s3Bucket, key, expiresIn: presignExpiresInSeconds });
+    }
+    const command = new GetObjectCommand({
+      Bucket: s3Bucket,
+      Key: key,
+      ResponseContentType: 'model/gltf-binary',
     });
-    const totalBytes = files.reduce((sum, f) => sum + f.sizeBytes, 0);
-    return res.json({
-      status: 'ok',
-      data: {
-        seriesId: series.seriesId,
-        name: series.name,
-        legacyIds: series.legacyIds,
-        totalFiles: files.length,
-        totalBytes,
-        allAvailable: files.every((f) => f.available),
-        files,
-      },
-    });
+    return getSignedUrl(s3Client, command, { expiresIn: presignExpiresInSeconds });
+  }
+
+  // Returns the authoritative manifest (filenames, sizes, digests, download paths,
+  // and direct S3 presigned downloadUrl when backed by S3).
+  router.get('/:seriesId/manifest', async (req, res) => {
+    try {
+      const series = resolveSeries(req.params.seriesId);
+      if (!series) {
+        return res.status(404).json({ status: 'error', code: 'not_found', error: 'Model series not found.' });
+      }
+
+      const files = await Promise.all(series.files.map(async (entry) => {
+        const downloadPath = `/models/${encodeURIComponent(series.seriesId)}/files/${encodeURIComponent(entry.filename)}`;
+        if (useS3) {
+          const info = await inspectS3File(series.seriesId, entry.filename);
+          const downloadUrl = info ? await buildPresignedUrl(series.seriesId, entry.filename) : null;
+          return {
+            ...entry,
+            available: Boolean(info),
+            sizeBytes: info?.size ?? 0,
+            sha256: info?.sha256 ?? null,
+            downloadPath,
+            downloadUrl,
+          };
+        }
+        const info = inspectLocalFile(entry.filename);
+        return {
+          ...entry,
+          available: Boolean(info),
+          sizeBytes: info?.size ?? 0,
+          sha256: info?.sha256 ?? null,
+          downloadPath,
+        };
+      }));
+
+      const totalBytes = files.reduce((sum, f) => sum + f.sizeBytes, 0);
+      return res.json({
+        status: 'ok',
+        data: {
+          seriesId: series.seriesId,
+          name: series.name,
+          legacyIds: series.legacyIds,
+          storage: useS3 ? 's3' : 'local',
+          totalFiles: files.length,
+          totalBytes,
+          allAvailable: files.every((f) => f.available),
+          files,
+        },
+      });
+    } catch (error) {
+      console.error('Model manifest error:', error.message);
+      return res.status(500).json({ status: 'error', error: 'Failed to load model manifest.' });
+    }
   });
 
-  // Streams one verified GLB file from backend/models/ (allowlisted by series manifest).
-  router.get('/:seriesId/files/:filename', (req, res) => {
-    const series = resolveSeries(req.params.seriesId);
-    if (!series) {
-      return res.status(404).json({ status: 'error', code: 'not_found', error: 'Model series not found.' });
-    }
-    const entry = series.files.find((f) => f.filename === req.params.filename);
-    if (!entry) {
-      return res.status(404).json({ status: 'error', code: 'not_found', error: 'Model file not found in series.' });
-    }
-    const info = inspectFile(entry.filename);
-    if (!info) {
-      return res.status(404).json({ status: 'error', code: 'file_missing', error: 'Model file is missing on server.' });
-    }
-    res.set({
-      'Content-Type': 'model/gltf-binary',
-      'Content-Length': String(info.size),
-      'Cache-Control': 'public, max-age=3600',
-      'X-Model-Sha256': info.sha256,
-    });
-    const stream = createReadStream(info.filePath);
-    stream.on('error', () => {
-      if (!res.headersSent) {
-        res.status(500).json({ status: 'error', error: 'Failed to stream model file.' });
-      } else {
-        res.end();
+  // Serves one verified GLB file: redirects (302) to S3 presigned URL on AWS,
+  // or streams from local backend/models/ in local development.
+  router.get('/:seriesId/files/:filename', async (req, res) => {
+    try {
+      const series = resolveSeries(req.params.seriesId);
+      if (!series) {
+        return res.status(404).json({ status: 'error', code: 'not_found', error: 'Model series not found.' });
       }
-    });
-    stream.pipe(res);
+      const entry = series.files.find((f) => f.filename === req.params.filename);
+      if (!entry) {
+        return res.status(404).json({ status: 'error', code: 'not_found', error: 'Model file not found in series.' });
+      }
+
+      if (useS3) {
+        const info = await inspectS3File(series.seriesId, entry.filename);
+        if (!info) {
+          return res.status(404).json({ status: 'error', code: 'file_missing', error: 'Model file is missing in S3.' });
+        }
+        const signed = await buildPresignedUrl(series.seriesId, entry.filename);
+        res.set('Cache-Control', 'no-store');
+        return res.redirect(302, signed);
+      }
+
+      const info = inspectLocalFile(entry.filename);
+      if (!info) {
+        return res.status(404).json({ status: 'error', code: 'file_missing', error: 'Model file is missing on server.' });
+      }
+      res.set({
+        'Content-Type': 'model/gltf-binary',
+        'Content-Length': String(info.size),
+        'Cache-Control': 'public, max-age=3600',
+        'X-Model-Sha256': info.sha256,
+      });
+      const stream = createReadStream(info.filePath);
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(500).json({ status: 'error', error: 'Failed to stream model file.' });
+        } else {
+          res.end();
+        }
+      });
+      stream.pipe(res);
+    } catch (error) {
+      console.error('Model file error:', error.message);
+      if (!res.headersSent) {
+        return res.status(500).json({ status: 'error', error: 'Failed to serve model file.' });
+      }
+    }
   });
 
   return router;

@@ -1,0 +1,169 @@
+name: Deploy Backend to AWS (SAM)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - 'infra/sam/**'
+      - '.github/workflows/deploy-aws-sam.yml'
+  workflow_dispatch:
+    inputs:
+      stack_name:
+        description: 'CloudFormation / SAM stack name'
+        required: false
+        default: 'dhak-test-backend'
+      stage:
+        description: 'Deployment stage (dev, staging, prod)'
+        required: false
+        default: 'prod'
+      enable_demo_admin:
+        description: 'Allow demo admin & demo salesperson accounts (true/false)'
+        required: false
+        default: 'true'
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  test-and-deploy:
+    name: Test, Build, Deploy SAM Stack & Sync 3D Models
+    runs-on: ubuntu-latest
+    env:
+      STACK_NAME: ${{ github.event.inputs.stack_name || 'dhak-test-backend' }}
+      STAGE: ${{ github.event.inputs.stage || 'prod' }}
+      ENABLE_DEMO_ADMIN: ${{ github.event.inputs.enable_demo_admin || 'true' }}
+      AWS_REGION: ${{ secrets.AWS_REGION || 'us-east-1' }}
+      REPORTING_TIMEZONE: ${{ secrets.REPORTING_TIMEZONE || 'Asia/Kolkata' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Run backend tests
+        working-directory: backend
+        run: node --test test/dailyUsageSchema.test.js test/dynamoAndS3.test.js test/analytics.test.js test/modelsAndAr.test.js test/salespersonAuthAndReset.test.js test/syncCleanupAndNotices.test.js
+
+      - name: Set up Python (for SAM CLI)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up AWS SAM CLI
+        uses: aws-actions/setup-sam@v2
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Validate SAM template
+        run: sam validate --template-file infra/sam/template.yaml --region "${{ env.AWS_REGION }}"
+
+      - name: Build SAM application
+        run: sam build --template-file infra/sam/template.yaml
+
+      - name: Deploy SAM application
+        env:
+          DEMO_ADMIN_PASSWORD: ${{ secrets.DEMO_ADMIN_PASSWORD || 'Admin@123' }}
+          DEMO_SALESPERSON_PASSWORD: ${{ secrets.DEMO_SALESPERSON_PASSWORD || 'Sales@123' }}
+        run: |
+          sam deploy \
+            --stack-name "${STACK_NAME}" \
+            --region "${AWS_REGION}" \
+            --resolve-s3 \
+            --capabilities CAPABILITY_IAM \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides \
+              "Stage=${STAGE}" \
+              "ReportingTimezone=${REPORTING_TIMEZONE}" \
+              "EnableDemoAdmin=${ENABLE_DEMO_ADMIN}" \
+              "AutoSeedDemoAccounts=true" \
+              "DemoAdminPassword=${DEMO_ADMIN_PASSWORD}" \
+              "DemoSalespersonPassword=${DEMO_SALESPERSON_PASSWORD}"
+
+      - name: Read stack outputs
+        id: outputs
+        run: |
+          API_ENDPOINT=$(aws cloudformation describe-stacks \
+            --stack-name "${STACK_NAME}" \
+            --region "${AWS_REGION}" \
+            --query "Stacks[0].Outputs[?OutputKey=='ApiEndpoint'].OutputValue" \
+            --output text)
+          MODELS_BUCKET=$(aws cloudformation describe-stacks \
+            --stack-name "${STACK_NAME}" \
+            --region "${AWS_REGION}" \
+            --query "Stacks[0].Outputs[?OutputKey=='ModelsBucketName'].OutputValue" \
+            --output text)
+          DAILY_USAGE_TABLE=$(aws cloudformation describe-stacks \
+            --stack-name "${STACK_NAME}" \
+            --region "${AWS_REGION}" \
+            --query "Stacks[0].Outputs[?OutputKey=='DailyUsageTableName'].OutputValue" \
+            --output text)
+          echo "api_endpoint=${API_ENDPOINT}" >> "$GITHUB_OUTPUT"
+          echo "models_bucket=${MODELS_BUCKET}" >> "$GITHUB_OUTPUT"
+          echo "daily_usage_table=${DAILY_USAGE_TABLE}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload BP-15C GLB models to S3 with SHA-256 metadata
+        env:
+          MODELS_BUCKET: ${{ steps.outputs.outputs.models_bucket }}
+        run: |
+          for file in backend/models/*.glb; do
+            name=$(basename "$file")
+            sha=$(sha256sum "$file" | awk '{print $1}')
+            echo "Uploading ${name} (sha256=${sha}) -> s3://${MODELS_BUCKET}/models/BP-15C/${name}"
+            aws s3 cp "$file" "s3://${MODELS_BUCKET}/models/BP-15C/${name}" \
+              --content-type "model/gltf-binary" \
+              --metadata "sha256=${sha}" \
+              --region "${AWS_REGION}"
+          done
+
+      - name: Smoke test deployed API (/health and /models/BP-15C/manifest)
+        env:
+          API_ENDPOINT: ${{ steps.outputs.outputs.api_endpoint }}
+        run: |
+          echo "Checking ${API_ENDPOINT}/health"
+          curl --fail --silent --show-error "${API_ENDPOINT}/health" | tee /dev/stderr
+          echo ""
+          echo "Checking ${API_ENDPOINT}/models/BP-15C/manifest"
+          curl --fail --silent --show-error "${API_ENDPOINT}/models/BP-15C/manifest" | head -c 500
+          echo ""
+
+      - name: Write deployment summary
+        env:
+          API_ENDPOINT: ${{ steps.outputs.outputs.api_endpoint }}
+          MODELS_BUCKET: ${{ steps.outputs.outputs.models_bucket }}
+          DAILY_USAGE_TABLE: ${{ steps.outputs.outputs.daily_usage_table }}
+        run: |
+          {
+            echo "## AWS SAM Backend Deployed"
+            echo ""
+            echo "| Setting | Value |"
+            echo "|---|---|"
+            echo "| **Live API URL** | ${API_ENDPOINT} |"
+            echo "| **Health Check** | ${API_ENDPOINT}/health |"
+            echo "| **Database Status** | ${API_ENDPOINT}/database-status |"
+            echo "| **3D Models Manifest** | ${API_ENDPOINT}/models/BP-15C/manifest |"
+            echo "| **Stack** | \`${STACK_NAME}\` (\`${AWS_REGION}\`) |"
+            echo "| **Timezone** | \`${REPORTING_TIMEZONE}\` |"
+            echo "| **DynamoDB Daily Usage Table** | \`${DAILY_USAGE_TABLE}\` |"
+            echo "| **3D Models S3 Bucket** | \`${MODELS_BUCKET}\` |"
+            echo ""
+            echo "Copy the **Live API URL** above into \`frontend/src/sync/syncConfig.js\` (\`apiUrl\`)."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,9 +1,10 @@
 import { resolvePeriod, buildBuckets, PERIODS, DEFAULT_PERIOD } from './periods.js';
 import { NotFoundError } from './validation.js';
+import { resolveRepo } from '../db/sqliteRepo.js';
 
 // Backend-side aggregation directly over the simplified 4-table schema
 // (accounts + daily_usage). Every query reads at most 1 row per salesperson
-// per calendar day, eliminating multi-table event joins and row multiplication.
+// per calendar day and runs identically on local SQLite and AWS DynamoDB.
 
 export const FEATURES = [
   { key: 'view_3d', label: '3D View' },
@@ -33,27 +34,6 @@ export const DEFINITIONS = {
   freshness: 'Data reflects records the backend has received. Activity still pending on phones appears after it syncs.',
 };
 
-function bindFor(sql, params) {
-  const bound = {};
-  for (const [key, value] of Object.entries(params)) {
-    if (new RegExp(`\\$${key}\\b`).test(sql)) bound[key] = value === undefined ? null : value;
-  }
-  return bound;
-}
-
-const ELIGIBLE = `eligible AS (
-  SELECT user_id, name, country, subsidiary, enabled, last_login_at FROM accounts
-  WHERE role = 'salesperson'
-    AND (($user_id IS NULL AND enabled = 1) OR user_id = $user_id)
-    AND ($country IS NULL OR country = $country)
-    AND ($subsidiary IS NULL OR subsidiary = $subsidiary))`;
-
-const PERIOD_DAYS = `pd AS (
-  SELECT d.*
-  FROM daily_usage d
-  JOIN eligible e ON e.user_id = d.user_id
-  WHERE d.date >= $start_date AND d.date <= $end_date)`;
-
 const ratio = (numerator, denominator) => (denominator > 0 ? Math.round(numerator / denominator) : null);
 const percent = (numerator, denominator) => (denominator > 0 ? Math.round((numerator / denominator) * 1000) / 10 : null);
 const humanize = (id) => {
@@ -61,54 +41,71 @@ const humanize = (id) => {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : String(id);
 };
 
-function parseJsonSafe(raw) {
-  try {
-    const parsed = JSON.parse(raw || '{}');
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
+function compareCi(a, b) {
+  const al = String(a ?? '').toLowerCase();
+  const bl = String(b ?? '').toLowerCase();
+  if (al < bl) return -1;
+  if (al > bl) return 1;
+  return 0;
 }
 
-export function createAnalyticsService(db, { timezone, now = () => Date.now() }) {
-  const all = (sql, params) => db.prepare(sql).all(bindFor(sql, params));
-  const get = (sql, params) => db.prepare(sql).get(bindFor(sql, params));
+function maxIso(current, candidate) {
+  if (!candidate) return current;
+  if (!current || candidate > current) return candidate;
+  return current;
+}
 
-  function context(scope, userId = null) {
-    const period = resolvePeriod(scope.period, now(), timezone);
-    const params = {
-      country: userId ? null : scope.country,
-      subsidiary: userId ? null : scope.subsidiary,
-      start_date: period.start_date,
-      end_date: period.end_date_inclusive,
-      user_id: userId,
-    };
-    return { period, params };
+export function createAnalyticsService(dbOrRepo, { timezone, now = () => Date.now() }) {
+  const repo = resolveRepo(dbOrRepo);
+
+  async function eligibleSalespersons(scope) {
+    return repo.listAccounts({
+      role: 'salesperson',
+      enabled: true,
+      country: scope.country ?? null,
+      subsidiary: scope.subsidiary ?? null,
+    });
   }
 
-  function hasBatchTable() {
-    return Boolean(db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'sync_batches'").get());
-  }
+  async function freshness(scope) {
+    const [allSalespersons, allDays, latestBatch] = await Promise.all([
+      repo.listAccounts({ role: 'salesperson' }),
+      repo.listDailyUsageAll(),
+      repo.getLatestSyncBatch(),
+    ]);
 
-  function freshness(scope) {
-    const params = { country: scope.country, subsidiary: scope.subsidiary, user_id: null };
-    const row = get(`WITH ${ELIGIBLE}
-      SELECT
-        (SELECT MAX(d.updated_at) FROM daily_usage d JOIN eligible e ON e.user_id = d.user_id) AS data_received,
-        (SELECT MAX(d.last_activity_at) FROM daily_usage d JOIN eligible e ON e.user_id = d.user_id) AS last_activity,
-        (SELECT COALESCE(SUM(d.sessions_count), 0) FROM daily_usage d
-           JOIN accounts a ON a.user_id = d.user_id WHERE a.role = 'salesperson') AS all_sessions`, params);
-    const batch = hasBatchTable()
-      ? db.prepare('SELECT MAX(received_at) AS received FROM sync_batches').get().received : null;
+    const allSalespersonIds = new Set(allSalespersons.map((a) => a.user_id));
+    const eligibleIds = new Set(
+      allSalespersons
+        .filter((a) => a.enabled === 1
+          && (!scope.country || a.country === scope.country)
+          && (!scope.subsidiary || a.subsidiary === scope.subsidiary))
+        .map((a) => a.user_id)
+    );
+
+    let dataReceived = null;
+    let lastActivity = null;
+    let allSessions = 0;
+
+    for (const d of allDays) {
+      if (allSalespersonIds.has(d.user_id)) {
+        allSessions += d.sessions_count;
+      }
+      if (eligibleIds.has(d.user_id)) {
+        dataReceived = maxIso(dataReceived, d.updated_at);
+        lastActivity = maxIso(lastActivity, d.last_activity_at);
+      }
+    }
+
     return {
-      latest_batch_received_at: batch ?? null,
-      latest_data_received_at: row.data_received ?? null,
-      latest_activity_at: row.last_activity ?? null,
-      has_synced_data: row.all_sessions > 0,
+      latest_batch_received_at: latestBatch?.received_at ?? null,
+      latest_data_received_at: dataReceived,
+      latest_activity_at: lastActivity,
+      has_synced_data: allSessions > 0,
     };
   }
 
-  function envelope(data, scope, period, { definitions = false, filters = {} } = {}) {
+  async function envelope(data, scope, period, { definitions = false, filters = {} } = {}) {
     const { start_ms, end_ms, start_civil, ...periodMeta } = period;
     return {
       status: 'ok',
@@ -118,78 +115,98 @@ export function createAnalyticsService(db, { timezone, now = () => Date.now() })
         period: periodMeta,
         timezone,
         generated_at: new Date(now()).toISOString(),
-        freshness: freshness(scope),
+        freshness: await freshness(scope),
         ...(definitions ? { definitions: DEFINITIONS } : {}),
       },
     };
   }
 
-  function periodAggregates(params) {
-    const row = get(`WITH ${ELIGIBLE}, ${PERIOD_DAYS}
-      SELECT
-        (SELECT COUNT(*) FROM eligible) AS total,
-        (SELECT COUNT(DISTINCT user_id) FROM pd WHERE sessions_count > 0) AS active,
-        COALESCE(SUM(sessions_count), 0) AS sessions,
-        COALESCE(SUM(foreground_ms), 0) AS foreground_ms,
-        COALESCE(SUM(view_3d_ms), 0) AS view_3d_ms,
-        COALESCE(SUM(view_3d_opens), 0) AS view_3d_opens,
-        COUNT(DISTINCT CASE WHEN view_3d_opens > 0 THEN user_id END) AS view_3d_users,
-        COALESCE(SUM(config_ms), 0) AS config_ms,
-        COALESCE(SUM(config_opens), 0) AS config_opens,
-        COUNT(DISTINCT CASE WHEN config_opens > 0 THEN user_id END) AS config_users,
-        COALESCE(SUM(config_changes), 0) AS config_changes,
-        COALESCE(SUM(config_adds), 0) AS config_adds,
-        COALESCE(SUM(config_removes), 0) AS config_removes,
-        COALESCE(SUM(hotspot_ms), 0) AS hotspot_ms,
-        COALESCE(SUM(hotspot_opens), 0) AS hotspot_opens,
-        COUNT(DISTINCT CASE WHEN hotspot_opens > 0 THEN user_id END) AS hotspot_users,
-        COALESCE(SUM(ar_ms), 0) AS ar_ms,
-        COALESCE(SUM(ar_opens), 0) AS ar_opens,
-        COUNT(DISTINCT CASE WHEN ar_opens > 0 THEN user_id END) AS ar_users,
-        COALESCE(SUM(pdf_exports), 0) AS pdf_exports,
-        COALESCE(SUM(product_views), 0) AS product_views
-      FROM pd`, params);
+  function computePeriodAggregates(eligibleAccounts, periodDays) {
+    const total = eligibleAccounts.length;
+    const activeUsers = new Set();
+    const view3dUsers = new Set();
+    const configUsers = new Set();
+    const hotspotUsers = new Set();
+    const arUsers = new Set();
 
+    let sessions = 0;
+    let foreground_ms = 0;
+    let view_3d_ms = 0;
+    let view_3d_opens = 0;
+    let config_ms = 0;
+    let config_opens = 0;
+    let config_changes = 0;
+    let config_adds = 0;
+    let config_removes = 0;
+    let hotspot_ms = 0;
+    let hotspot_opens = 0;
+    let ar_ms = 0;
+    let ar_opens = 0;
+    let pdf_exports = 0;
+    let product_views = 0;
+
+    for (const d of periodDays) {
+      sessions += d.sessions_count;
+      foreground_ms += d.foreground_ms;
+      view_3d_ms += d.view_3d_ms;
+      view_3d_opens += d.view_3d_opens;
+      config_ms += d.config_ms;
+      config_opens += d.config_opens;
+      config_changes += d.config_changes;
+      config_adds += d.config_adds;
+      config_removes += d.config_removes;
+      hotspot_ms += d.hotspot_ms;
+      hotspot_opens += d.hotspot_opens;
+      ar_ms += d.ar_ms;
+      ar_opens += d.ar_opens;
+      pdf_exports += d.pdf_exports;
+      product_views += d.product_views;
+
+      if (d.sessions_count > 0) activeUsers.add(d.user_id);
+      if (d.view_3d_opens > 0) view3dUsers.add(d.user_id);
+      if (d.config_opens > 0) configUsers.add(d.user_id);
+      if (d.hotspot_opens > 0) hotspotUsers.add(d.user_id);
+      if (d.ar_opens > 0) arUsers.add(d.user_id);
+    }
+
+    const active = activeUsers.size;
     const summary = {
-      total_salespersons: row.total,
-      active_salespersons: row.active,
-      inactive_salespersons: row.total - row.active,
-      adoption_percent: percent(row.active, row.total),
-      sessions: row.sessions,
-      foreground_ms: row.foreground_ms,
-      average_usage_per_user_ms: ratio(row.foreground_ms, row.total),
-      average_usage_per_active_ms: ratio(row.foreground_ms, row.active),
-      average_session_ms: ratio(row.foreground_ms, row.sessions),
-      pdf_exports: row.pdf_exports,
-      product_views: row.product_views,
+      total_salespersons: total,
+      active_salespersons: active,
+      inactive_salespersons: total - active,
+      adoption_percent: percent(active, total),
+      sessions,
+      foreground_ms,
+      average_usage_per_user_ms: ratio(foreground_ms, total),
+      average_usage_per_active_ms: ratio(foreground_ms, active),
+      average_session_ms: ratio(foreground_ms, sessions),
+      pdf_exports,
+      product_views,
     };
 
     const features = [
-      { key: 'view_3d', label: '3D View', opens: row.view_3d_opens, duration_ms: row.view_3d_ms, salespersons: row.view_3d_users },
-      { key: 'configuration', label: 'Configuration', opens: row.config_opens, duration_ms: row.config_ms, salespersons: row.config_users },
-      { key: 'hotspot', label: 'Hotspot', opens: row.hotspot_opens, duration_ms: row.hotspot_ms, salespersons: row.hotspot_users },
-      { key: 'ar', label: 'AR', opens: row.ar_opens, duration_ms: row.ar_ms, salespersons: row.ar_users },
+      { key: 'view_3d', label: '3D View', opens: view_3d_opens, duration_ms: view_3d_ms, salespersons: view3dUsers.size },
+      { key: 'configuration', label: 'Configuration', opens: config_opens, duration_ms: config_ms, salespersons: configUsers.size },
+      { key: 'hotspot', label: 'Hotspot', opens: hotspot_opens, duration_ms: hotspot_ms, salespersons: hotspotUsers.size },
+      { key: 'ar', label: 'AR', opens: ar_opens, duration_ms: ar_ms, salespersons: arUsers.size },
     ];
 
     const configTotals = {
-      changes: row.config_changes,
-      adds: row.config_adds,
-      removes: row.config_removes,
+      changes: config_changes,
+      adds: config_adds,
+      removes: config_removes,
     };
 
     return { summary, features, configTotals };
   }
 
-  function rollupJsonBreakdowns(params) {
-    const rows = all(`WITH ${ELIGIBLE}, ${PERIOD_DAYS}
-      SELECT user_id, products_json, accessories_json, hotspots_json FROM pd`, params);
-
+  function rollupBreakdowns(periodDays) {
     const productMap = new Map();
     const accessoryMap = new Map();
     const hotspotMap = new Map();
 
-    for (const r of rows) {
-      const products = parseJsonSafe(r.products_json);
+    for (const r of periodDays) {
+      const products = r.products ?? {};
       for (const [pid, stats] of Object.entries(products)) {
         let entry = productMap.get(pid);
         if (!entry) {
@@ -219,7 +236,7 @@ export function createAnalyticsService(db, { timezone, now = () => Date.now() })
         entry.users.add(r.user_id);
       }
 
-      const accessories = parseJsonSafe(r.accessories_json);
+      const accessories = r.accessories ?? {};
       for (const [aid, stats] of Object.entries(accessories)) {
         const key = aid === '__unspecified__' ? null : aid;
         const mapKey = key ?? '__unspecified__';
@@ -233,7 +250,7 @@ export function createAnalyticsService(db, { timezone, now = () => Date.now() })
         entry.removes += Number(stats.removes ?? 0);
       }
 
-      const hotspots = parseJsonSafe(r.hotspots_json);
+      const hotspots = r.hotspots ?? {};
       for (const [hid, stats] of Object.entries(hotspots)) {
         const key = hid === '__unspecified__' ? null : hid;
         const mapKey = key ?? '__unspecified__';
@@ -257,8 +274,8 @@ export function createAnalyticsService(db, { timezone, now = () => Date.now() })
     return { productMap, accessories, hotspots };
   }
 
-  function productRows(params, { sort = 'engagement', direction = 'desc', limit = 50 } = {}) {
-    const { productMap } = rollupJsonBreakdowns(params);
+  function buildProductRows(periodDays, { sort = 'engagement', direction = 'desc', limit = 50 } = {}) {
+    const { productMap } = rollupBreakdowns(periodDays);
     const allItems = [...productMap.values()].map(({ users, ...rest }) => ({
       ...rest,
       salespersons: users.size,
@@ -280,10 +297,21 @@ export function createAnalyticsService(db, { timezone, now = () => Date.now() })
     return { items: allItems.slice(0, limit), total: allItems.length };
   }
 
-  function overview(scope) {
-    const { period, params } = context(scope);
-    const { summary, features, configTotals } = periodAggregates(params);
-    const { accessories, hotspots } = rollupJsonBreakdowns(params);
+  async function loadScopedPeriod(scope) {
+    const period = resolvePeriod(scope.period, now(), timezone);
+    const [eligible, rawDays] = await Promise.all([
+      eligibleSalespersons(scope),
+      repo.listDailyUsageByRange({ startDate: period.start_date, endDate: period.end_date_inclusive }),
+    ]);
+    const eligibleIds = new Set(eligible.map((a) => a.user_id));
+    const periodDays = rawDays.filter((d) => eligibleIds.has(d.user_id));
+    return { period, eligible, periodDays };
+  }
+
+  async function overview(scope) {
+    const { period, eligible, periodDays } = await loadScopedPeriod(scope);
+    const { summary, features, configTotals } = computePeriodAggregates(eligible, periodDays);
+    const { accessories, hotspots } = rollupBreakdowns(periodDays);
     return envelope({
       summary,
       features,
@@ -292,14 +320,9 @@ export function createAnalyticsService(db, { timezone, now = () => Date.now() })
     }, scope, period, { definitions: true });
   }
 
-  function trend(query) {
-    const { period, params } = context(query);
+  async function trend(query) {
+    const { period, periodDays } = await loadScopedPeriod(query);
     const buckets = buildBuckets(period, query.granularity);
-    const dayRows = all(`WITH ${ELIGIBLE}, ${PERIOD_DAYS}
-      SELECT user_id, date, sessions_count, foreground_ms,
-        (view_3d_ms + config_ms + hotspot_ms + ar_ms) AS feature_ms,
-        pdf_exports, product_views
-      FROM pd`, params);
 
     const points = buckets.map((bucket) => {
       let sessions = 0;
@@ -309,11 +332,11 @@ export function createAnalyticsService(db, { timezone, now = () => Date.now() })
       let product_views = 0;
       const activeUsers = new Set();
 
-      for (const r of dayRows) {
+      for (const r of periodDays) {
         if (r.date >= bucket.start_date && r.date <= bucket.end_date_inclusive) {
           sessions += r.sessions_count;
           foreground_ms += r.foreground_ms;
-          feature_ms += r.feature_ms;
+          feature_ms += r.view_3d_ms + r.config_ms + r.hotspot_ms + r.ar_ms;
           pdf_exports += r.pdf_exports;
           product_views += r.product_views;
           if (r.sessions_count > 0) activeUsers.add(r.user_id);
@@ -336,29 +359,49 @@ export function createAnalyticsService(db, { timezone, now = () => Date.now() })
       { filters: { granularity: query.granularity } });
   }
 
-  function breakdown(scope) {
-    const { period, params } = context(scope);
-    const rows = all(`WITH ${ELIGIBLE},
-      ua AS (
-        SELECT d.user_id, SUM(d.sessions_count) AS sessions, SUM(d.foreground_ms) AS foreground_ms
-        FROM daily_usage d JOIN eligible e ON e.user_id = d.user_id
-        WHERE d.date >= $start_date AND d.date <= $end_date AND d.sessions_count > 0
-        GROUP BY d.user_id
-      )
-      SELECT e.country, e.subsidiary, COUNT(*) AS total_users, COUNT(ua.user_id) AS active_users,
-        COALESCE(SUM(ua.sessions), 0) AS sessions, COALESCE(SUM(ua.foreground_ms), 0) AS foreground_ms
-      FROM eligible e LEFT JOIN ua ON ua.user_id = e.user_id
-      GROUP BY e.country, e.subsidiary`, params);
+  async function breakdown(scope) {
+    const { period, eligible, periodDays } = await loadScopedPeriod(scope);
+    const perUser = new Map();
+    for (const d of periodDays) {
+      if (d.sessions_count <= 0) continue;
+      const entry = perUser.get(d.user_id) ?? { sessions: 0, foreground_ms: 0 };
+      entry.sessions += d.sessions_count;
+      entry.foreground_ms += d.foreground_ms;
+      perUser.set(d.user_id, entry);
+    }
+
+    const subMap = new Map();
+    for (const u of eligible) {
+      const key = `${u.country}\0${u.subsidiary}`;
+      let s = subMap.get(key);
+      if (!s) {
+        s = {
+          country: u.country,
+          subsidiary: u.subsidiary,
+          label: u.subsidiary,
+          total_users: 0,
+          active_users: 0,
+          sessions: 0,
+          foreground_ms: 0,
+        };
+        subMap.set(key, s);
+      }
+      s.total_users += 1;
+      const usage = perUser.get(u.user_id);
+      if (usage) {
+        s.active_users += 1;
+        s.sessions += usage.sessions;
+        s.foreground_ms += usage.foreground_ms;
+      }
+    }
 
     const rank = (a, b) => b.foreground_ms - a.foreground_ms
       || (b.adoption_percent ?? -1) - (a.adoption_percent ?? -1)
       || String(a.label).localeCompare(String(b.label));
 
-    const subsidiaries = rows.map((r) => ({
-      country: r.country, subsidiary: r.subsidiary, label: r.subsidiary,
-      total_users: r.total_users, active_users: r.active_users, sessions: r.sessions,
-      foreground_ms: r.foreground_ms, adoption_percent: percent(r.active_users, r.total_users),
-    })).sort(rank);
+    const subsidiaries = [...subMap.values()]
+      .map((r) => ({ ...r, adoption_percent: percent(r.active_users, r.total_users) }))
+      .sort(rank);
 
     const countries = new Map();
     for (const r of subsidiaries) {
@@ -380,109 +423,164 @@ export function createAnalyticsService(db, { timezone, now = () => Date.now() })
     }, scope, period);
   }
 
-  const SALES_SORTS = {
-    usage: 'foreground_ms DESC, sessions DESC, name COLLATE NOCASE ASC, user_id ASC',
-    sessions: 'sessions DESC, foreground_ms DESC, name COLLATE NOCASE ASC, user_id ASC',
-    last_activity: 'last_activity_at IS NULL ASC, last_activity_at DESC, name COLLATE NOCASE ASC, user_id ASC',
-    name: 'name COLLATE NOCASE ASC, user_id ASC',
-  };
+  async function salespersons(query) {
+    const period = resolvePeriod(query.period, now(), timezone);
+    const [eligible, periodDaysRaw, allDaysRaw] = await Promise.all([
+      eligibleSalespersons(query),
+      repo.listDailyUsageByRange({ startDate: period.start_date, endDate: period.end_date_inclusive }),
+      repo.listDailyUsageAll(),
+    ]);
 
-  function salespersons(query) {
-    const { period, params } = context(query);
-    const like = query.search ? `%${query.search.replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
-    const base = `WITH ${ELIGIBLE},
-      ua AS (
-        SELECT d.user_id, SUM(d.sessions_count) AS sessions, SUM(d.foreground_ms) AS foreground_ms
-        FROM daily_usage d JOIN eligible e ON e.user_id = d.user_id
-        WHERE d.date >= $start_date AND d.date <= $end_date AND d.sessions_count > 0
-        GROUP BY d.user_id
-      ),
-      la AS (
-        SELECT d.user_id, MAX(d.last_activity_at) AS last_activity_at
-        FROM daily_usage d JOIN eligible e ON e.user_id = d.user_id
-        GROUP BY d.user_id
-      ),
-      rows AS (
-        SELECT e.user_id, e.name, e.country, e.subsidiary, e.last_login_at,
-          COALESCE(ua.sessions, 0) AS sessions, COALESCE(ua.foreground_ms, 0) AS foreground_ms,
-          CASE WHEN ua.user_id IS NULL THEN 0 ELSE 1 END AS is_active,
-          la.last_activity_at
-        FROM eligible e
-        LEFT JOIN ua ON ua.user_id = e.user_id
-        LEFT JOIN la ON la.user_id = e.user_id
-        WHERE $like IS NULL OR e.name LIKE $like ESCAPE '\\' OR e.user_id LIKE $like ESCAPE '\\'
-      )`;
+    const perUserPeriod = new Map();
+    for (const d of periodDaysRaw) {
+      if (d.sessions_count <= 0) continue;
+      const u = perUserPeriod.get(d.user_id) ?? { sessions: 0, foreground_ms: 0 };
+      u.sessions += d.sessions_count;
+      u.foreground_ms += d.foreground_ms;
+      perUserPeriod.set(d.user_id, u);
+    }
 
-    const allParams = { ...params, like };
-    const counts = get(`${base} SELECT COUNT(*) AS total, COALESCE(SUM(is_active), 0) AS active FROM rows`, allParams);
-    const statusFilter = query.status === 'active' ? 'WHERE is_active = 1'
-      : query.status === 'inactive' ? 'WHERE is_active = 0' : '';
-    const matching = query.status === 'active' ? counts.active
-      : query.status === 'inactive' ? counts.total - counts.active : counts.total;
+    const lastActivityByUser = new Map();
+    for (const d of allDaysRaw) {
+      if (d.last_activity_at) {
+        lastActivityByUser.set(d.user_id, maxIso(lastActivityByUser.get(d.user_id) ?? null, d.last_activity_at));
+      }
+    }
 
-    const items = all(`${base} SELECT * FROM rows ${statusFilter}
-      ORDER BY ${SALES_SORTS[query.sort]} LIMIT $limit OFFSET $offset`,
-    { ...allParams, limit: query.pageSize, offset: (query.page - 1) * query.pageSize })
-      .map((r) => ({
-        user_id: r.user_id, name: r.name, country: r.country, subsidiary: r.subsidiary,
-        status: r.is_active ? 'active' : 'inactive', sessions: r.sessions, foreground_ms: r.foreground_ms,
-        last_activity_at: r.last_activity_at ?? null,
-        last_login_at: r.last_login_at ?? null,
-      }));
+    const needle = query.search ? query.search.toLowerCase() : null;
+    const rows = eligible
+      .filter((e) => !needle || e.name.toLowerCase().includes(needle) || e.user_id.toLowerCase().includes(needle))
+      .map((e) => {
+        const usage = perUserPeriod.get(e.user_id);
+        return {
+          user_id: e.user_id,
+          name: e.name,
+          country: e.country,
+          subsidiary: e.subsidiary,
+          is_active: usage ? 1 : 0,
+          sessions: usage?.sessions ?? 0,
+          foreground_ms: usage?.foreground_ms ?? 0,
+          last_activity_at: lastActivityByUser.get(e.user_id) ?? null,
+          last_login_at: e.last_login_at ?? null,
+        };
+      });
+
+    const totalCount = rows.length;
+    const activeCount = rows.reduce((sum, r) => sum + r.is_active, 0);
+    const filtered = query.status === 'active'
+      ? rows.filter((r) => r.is_active === 1)
+      : query.status === 'inactive'
+        ? rows.filter((r) => r.is_active === 0)
+        : rows;
+
+    const cmpName = (a, b) => compareCi(a.name, b.name) || String(a.user_id).localeCompare(String(b.user_id));
+    const sorters = {
+      usage: (a, b) => b.foreground_ms - a.foreground_ms || b.sessions - a.sessions || cmpName(a, b),
+      sessions: (a, b) => b.sessions - a.sessions || b.foreground_ms - a.foreground_ms || cmpName(a, b),
+      last_activity: (a, b) => {
+        const aNull = a.last_activity_at ? 0 : 1;
+        const bNull = b.last_activity_at ? 0 : 1;
+        if (aNull !== bNull) return aNull - bNull;
+        if (a.last_activity_at && b.last_activity_at && a.last_activity_at !== b.last_activity_at) {
+          return b.last_activity_at.localeCompare(a.last_activity_at);
+        }
+        return cmpName(a, b);
+      },
+      name: cmpName,
+    };
+
+    const sorted = [...filtered].sort(sorters[query.sort] ?? sorters.usage);
+    const offset = (query.page - 1) * query.pageSize;
+    const items = sorted.slice(offset, offset + query.pageSize).map((r) => ({
+      user_id: r.user_id,
+      name: r.name,
+      country: r.country,
+      subsidiary: r.subsidiary,
+      status: r.is_active ? 'active' : 'inactive',
+      sessions: r.sessions,
+      foreground_ms: r.foreground_ms,
+      last_activity_at: r.last_activity_at,
+      last_login_at: r.last_login_at,
+    }));
 
     return envelope({
       items,
-      counts: { all: counts.total, active: counts.active, inactive: counts.total - counts.active },
-      page: query.page, page_size: query.pageSize, total_items: matching,
-      total_pages: Math.max(1, Math.ceil(matching / query.pageSize)),
+      counts: { all: totalCount, active: activeCount, inactive: totalCount - activeCount },
+      page: query.page,
+      page_size: query.pageSize,
+      total_items: filtered.length,
+      total_pages: Math.max(1, Math.ceil(filtered.length / query.pageSize)),
     }, query, period, {
       filters: { status: query.status, sort: query.sort, search: query.search, page: query.page, page_size: query.pageSize },
     });
   }
 
-  function salespersonDetail(userId, scope) {
-    const user = db.prepare('SELECT user_id, name, country, subsidiary, enabled, role, last_login_at FROM accounts WHERE user_id = ?').get(userId);
+  async function salespersonDetail(userId, scope) {
+    const user = await repo.getAccountById(userId);
     if (!user || user.role !== 'salesperson') throw new NotFoundError('Salesperson not found.');
-    const { period, params } = context(scope, userId);
-    const { summary, features, configTotals } = periodAggregates(params);
-    const { accessories, hotspots } = rollupJsonBreakdowns(params);
-    const lastRow = db.prepare('SELECT MAX(last_activity_at) AS at FROM daily_usage WHERE user_id = ?').get(userId);
+    const period = resolvePeriod(scope.period, now(), timezone);
+    const [periodDays, allUserDays] = await Promise.all([
+      repo.listDailyUsageByRange({ startDate: period.start_date, endDate: period.end_date_inclusive, userId }),
+      repo.listDailyUsageAll({ userId }),
+    ]);
+
+    const { summary, features, configTotals } = computePeriodAggregates([user], periodDays);
+    const { accessories, hotspots } = rollupBreakdowns(periodDays);
+    let lastActivityAt = null;
+    for (const d of allUserDays) {
+      lastActivityAt = maxIso(lastActivityAt, d.last_activity_at);
+    }
     const matchesFilters = (!scope.country || scope.country === user.country)
       && (!scope.subsidiary || scope.subsidiary === user.subsidiary);
 
     return envelope({
       salesperson: {
-        user_id: user.user_id, name: user.name, country: user.country, subsidiary: user.subsidiary,
-        enabled: user.enabled === 1, matches_filters: matchesFilters,
+        user_id: user.user_id,
+        name: user.name,
+        country: user.country,
+        subsidiary: user.subsidiary,
+        enabled: user.enabled === 1,
+        matches_filters: matchesFilters,
       },
       status: summary.sessions > 0 ? 'active' : 'inactive',
       summary: {
-        sessions: summary.sessions, foreground_ms: summary.foreground_ms,
+        sessions: summary.sessions,
+        foreground_ms: summary.foreground_ms,
         average_session_ms: summary.average_session_ms,
-        pdf_exports: summary.pdf_exports, product_views: summary.product_views,
+        pdf_exports: summary.pdf_exports,
+        product_views: summary.product_views,
       },
-      last_activity_at: lastRow?.at ?? null,
+      last_activity_at: lastActivityAt,
       last_login: user.last_login_at
         ? { available: true, at: user.last_login_at }
         : { available: false, at: null },
       features,
       configuration: { ...configTotals, accessories },
       hotspots,
-      products: productRows(params, { sort: 'engagement', limit: 10 }),
+      products: buildProductRows(periodDays, { sort: 'engagement', limit: 10 }),
     }, scope, period, { definitions: true });
   }
 
-  function products(query) {
-    const { period, params } = context(query);
-    return envelope(productRows(params, query), query, period, {
+  async function products(query) {
+    const { period, periodDays } = await loadScopedPeriod(query);
+    return envelope(buildProductRows(periodDays, query), query, period, {
       filters: { sort: query.sort, direction: query.direction, limit: query.limit },
     });
   }
 
-  function filterOptions() {
-    const rows = db.prepare(`SELECT country, subsidiary, COUNT(*) AS salespersons FROM accounts
-      WHERE enabled = 1 AND role = 'salesperson'
-      GROUP BY country, subsidiary ORDER BY country COLLATE NOCASE, subsidiary COLLATE NOCASE`).all();
+  async function filterOptions() {
+    const accounts = await repo.listAccounts({ role: 'salesperson', enabled: true });
+    const groupMap = new Map();
+    for (const a of accounts) {
+      const key = `${a.country}\0${a.subsidiary}`;
+      const existing = groupMap.get(key) ?? { country: a.country, subsidiary: a.subsidiary, salespersons: 0 };
+      existing.salespersons += 1;
+      groupMap.set(key, existing);
+    }
+    const rows = [...groupMap.values()].sort(
+      (a, b) => compareCi(a.country, b.country) || compareCi(a.subsidiary, b.subsidiary)
+    );
+
     const countries = new Map();
     for (const r of rows) {
       const c = countries.get(r.country) ?? { value: r.country, label: r.country, salespersons: 0, subsidiaries: [] };
@@ -502,22 +600,20 @@ export function createAnalyticsService(db, { timezone, now = () => Date.now() })
     }, scope, period, { definitions: true });
   }
 
-  function countryDetail(countryName, scope) {
-    const exists = db.prepare(
-      "SELECT 1 AS found FROM accounts WHERE role = 'salesperson' AND enabled = 1 AND country = ? LIMIT 1"
-    ).get(countryName);
-    if (!exists) throw new NotFoundError('Country not found.');
+  async function countryDetail(countryName, scope) {
+    const existing = await repo.listAccounts({ role: 'salesperson', enabled: true, country: countryName });
+    if (existing.length === 0) throw new NotFoundError('Country not found.');
     const countryScope = { ...scope, country: countryName, subsidiary: null };
-    const { period, params } = context(countryScope);
-    const { summary, features } = periodAggregates(params);
-    const people = salespersons({
+    const { period, eligible, periodDays } = await loadScopedPeriod(countryScope);
+    const { summary, features } = computePeriodAggregates(eligible, periodDays);
+    const peopleRes = await salespersons({
       ...countryScope, status: 'all', sort: 'usage', search: null, page: 1, pageSize: 50,
-    }).data.items;
+    });
     return envelope({
       country: countryName,
       summary,
       features,
-      salespersons: people,
+      salespersons: peopleRes.data.items,
     }, countryScope, period, { definitions: true });
   }
 

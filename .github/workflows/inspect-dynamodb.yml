@@ -1,0 +1,69 @@
+name: Inspect DynamoDB Daily Usage
+
+on:
+  workflow_dispatch:
+    inputs:
+      stack_name:
+        description: 'CloudFormation / SAM stack name'
+        required: false
+        default: 'dhak-test-backend'
+
+jobs:
+  inspect:
+    name: Show DynamoDB daily_usage Rows
+    runs-on: ubuntu-latest
+    env:
+      STACK_NAME: ${{ github.event.inputs.stack_name || 'dhak-test-backend' }}
+      AWS_REGION: ${{ secrets.AWS_REGION || 'us-east-1' }}
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Query DynamoDB daily_usage table and print summary
+        run: |
+          TABLE_NAME="${STACK_NAME}-daily-usage"
+          aws dynamodb scan \
+            --table-name "${TABLE_NAME}" \
+            --region "${AWS_REGION}" \
+            --output json > /tmp/daily_usage.json
+
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+
+          with open('/tmp/daily_usage.json') as f:
+              items = json.load(f).get('Items', [])
+
+          def val(item, key, default=''):
+              v = item.get(key)
+              if not v:
+                  return default
+              if 'S' in v:
+                  return v['S']
+              if 'N' in v:
+                  return v['N']
+              return str(v)
+
+          items.sort(key=lambda x: (val(x, 'date'), val(x, 'user_id')), reverse=True)
+
+          print("## DynamoDB `daily_usage` Rows")
+          print("")
+          print(f"**Total rows:** {len(items)}")
+          print("")
+          if not items:
+              print("_No daily_usage rows synced yet._")
+          else:
+              print("| user_id | date | sessions_count | foreground_ms | view_3d_ms | config_ms | ar_ms | pdf_exports | product_views | updated_at |")
+              print("|---|---|---:|---:|---:|---:|---:|---:|---:|---|")
+              for it in items:
+                  print(
+                      f"| `{val(it,'user_id')}` | `{val(it,'date')}` | {val(it,'sessions_count','0')} "
+                      f"| {val(it,'foreground_ms','0')} | {val(it,'view_3d_ms','0')} | {val(it,'config_ms','0')} "
+                      f"| {val(it,'ar_ms','0')} | {val(it,'pdf_exports','0')} | {val(it,'product_views','0')} "
+                      f"| `{val(it,'updated_at','')}` |"
+                  )
+          PY

@@ -32,9 +32,9 @@ export function createAdminRouter({ auth, analytics }) {
     }
   };
 
-  function requireAdmin(req, res, next) {
+  async function requireAdmin(req, res, next) {
     try {
-      req.admin = auth.authenticate(bearerToken(req));
+      req.admin = await auth.authenticate(bearerToken(req));
       next();
     } catch (error) {
       sendError(res, error);
@@ -53,7 +53,7 @@ export function createAdminRouter({ auth, analytics }) {
 
   // Revokes the presented token. Succeeds even if it already expired.
   router.post('/auth/logout', handle(async (req) => {
-    auth.logout(bearerToken(req));
+    await auth.logout(bearerToken(req));
     return { status: 'ok', data: { signed_out: true } };
   }));
 

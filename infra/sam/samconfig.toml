@@ -1,0 +1,17 @@
+version = 0.1
+
+[default.global.parameters]
+stack_name = "dhak-test-backend"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.deploy.parameters]
+region = "us-east-1"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = false
+resolve_s3 = true
+fail_on_empty_changeset = false
+s3_prefix = "dhak-test-backend"
+parameter_overrides = "Stage=\"prod\" ReportingTimezone=\"Asia/Kolkata\" EnableDemoAdmin=\"true\" AutoSeedDemoAccounts=\"true\""

@@ -1,7 +1,7 @@
 // Rebuild the release APK after changing this file.
 export const TEST_MODE = true;
 
-export const TEST_INTERVAL_MS = 2 * 60 * 1000;
+export const TEST_INTERVAL_MS = 5 * 60 * 1000;
 export const DAILY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export function createSyncConfig(testMode = TEST_MODE) {
