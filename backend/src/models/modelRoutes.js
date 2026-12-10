@@ -43,6 +43,27 @@ export const MODEL_SERIES = {
         label: 'Large-capacity tray (BP-LC10)',
         filename: 'Large-Capacitor-LC10.glb',
       },
+      {
+        key: 'BP-TR12',
+        role: 'accessory',
+        accessoryId: 'BP-TR12',
+        label: 'Exit tray (BP-TR12)',
+        filename: 'BP-TR12.glb',
+      },
+      {
+        key: 'BP-TR12-1',
+        role: 'accessory',
+        accessoryId: 'BP-TR12-1',
+        label: 'Compact exit tray (BP-TR12-1)',
+        filename: 'BP-TR12 1.glb',
+      },
+      {
+        key: 'BP-UT10',
+        role: 'accessory',
+        accessoryId: 'BP-UT10',
+        label: 'Utility table (BP-UT10)',
+        filename: 'BP-UT10.glb',
+      },
     ],
   },
 };
@@ -195,7 +216,13 @@ export function createModelRouter({
       if (!series) {
         return res.status(404).json({ status: 'error', code: 'not_found', error: 'Model series not found.' });
       }
-      const entry = series.files.find((f) => f.filename === req.params.filename);
+      let requestedFilename = String(req.params.filename ?? '');
+      try {
+        requestedFilename = decodeURIComponent(requestedFilename);
+      } catch {
+        // Keep raw param if malformed percent-encoding.
+      }
+      const entry = series.files.find((f) => f.filename === requestedFilename);
       if (!entry) {
         return res.status(404).json({ status: 'error', code: 'not_found', error: 'Model file not found in series.' });
       }

@@ -16,7 +16,7 @@ export const CATALOGUE_PRODUCTS = [
     specifications: [
       { label: 'Series', value: 'BP-15C' },
       { label: 'Base model', value: 'TU11 (Base-Model-TU11.glb)' },
-      { label: 'Configurable options', value: '3 optional accessories (quantity fixed to 1 each)' },
+      { label: 'Configurable options', value: '6 optional accessories (quantity fixed to 1 each)' },
     ],
     // Authoritative 4-file mapping for the BP-15C series.
     modelFiles: [
@@ -48,6 +48,27 @@ export const CATALOGUE_PRODUCTS = [
         label: 'Large-capacity tray (BP-LC10)',
         filename: 'Large-Capacitor-LC10.glb',
       },
+      {
+        key: 'BP-TR12',
+        role: 'accessory',
+        accessoryId: 'BP-TR12',
+        label: 'Exit tray (BP-TR12)',
+        filename: 'BP-TR12.glb',
+      },
+      {
+        key: 'BP-TR12-1',
+        role: 'accessory',
+        accessoryId: 'BP-TR12-1',
+        label: 'Compact exit tray (BP-TR12-1)',
+        filename: 'BP-TR12 1.glb',
+      },
+      {
+        key: 'BP-UT10',
+        role: 'accessory',
+        accessoryId: 'BP-UT10',
+        label: 'Utility table (BP-UT10)',
+        filename: 'BP-UT10.glb',
+      },
     ],
     accessories: [
       {
@@ -73,6 +94,30 @@ export const CATALOGUE_PRODUCTS = [
         category: 'Large Capacity',
         modelFilename: 'Large-Capacitor-LC10.glb',
         description: 'Optional large-capacity paper tray (quantity fixed to 1).',
+      },
+      {
+        id: 'BP-TR12',
+        name: 'Exit tray',
+        code: 'BP-TR12',
+        category: 'Exit Tray',
+        modelFilename: 'BP-TR12.glb',
+        description: 'Optional right-side exit tray (quantity fixed to 1).',
+      },
+      {
+        id: 'BP-TR12-1',
+        name: 'Compact exit tray',
+        code: 'BP-TR12-1',
+        category: 'Exit Tray',
+        modelFilename: 'BP-TR12 1.glb',
+        description: 'Optional compact right-side exit tray (quantity fixed to 1).',
+      },
+      {
+        id: 'BP-UT10',
+        name: 'Utility table',
+        code: 'BP-UT10',
+        category: 'Utility Table',
+        modelFilename: 'BP-UT10.glb',
+        description: 'Optional side utility table (quantity fixed to 1).',
       },
     ],
     hotspots: [

@@ -25,6 +25,9 @@ export const Live3DPreview = forwardRef(function Live3DPreview(
 ) {
   const webViewRef = useRef(null);
   const abortRef = useRef(null);
+  const loadedInWebViewRef = useRef(new Set());
+  const b64CacheRef = useRef(new Map());
+  const prevResetKeyRef = useRef('');
   const [webViewReady, setWebViewReady] = useState(false);
   const [loadingState, setLoadingState] = useState({
     status: 'resolving',
@@ -54,9 +57,21 @@ export const Live3DPreview = forwardRef(function Live3DPreview(
     abortRef.current = controller;
     let active = true;
 
+    const resetKey = `${productId}:${reloadKey}:${retryNonce}`;
+    const shouldFullReset = prevResetKeyRef.current !== resetKey;
+    prevResetKeyRef.current = resetKey;
+    if (shouldFullReset) {
+      loadedInWebViewRef.current.clear();
+      b64CacheRef.current.clear();
+      webViewRef.current?.injectJavaScript('window.clearModels && window.clearModels(); true;');
+    }
+
     (async () => {
-      setLoadingState({ status: 'resolving', message: 'Checking local models...', offlineMissing: false });
-      onStateChange?.({ status: 'loading', sourceSummary: null, dimensionsMm: null });
+      const isInitialLoad = loadedInWebViewRef.current.size === 0;
+      if (isInitialLoad) {
+        setLoadingState({ status: 'resolving', message: 'Checking local models...', offlineMissing: false });
+        onStateChange?.({ status: 'loading', sourceSummary: null, dimensionsMm: null });
+      }
 
       try {
         const resolved = await resolveModelsFor3D(productId, selectedAccessoryIds, {
@@ -77,21 +92,24 @@ export const Live3DPreview = forwardRef(function Live3DPreview(
         const sourceSummary = remoteCount === 0 ? 'local' : localCount === 0 ? 'remote' : 'mixed';
         onStateChange?.({ status: 'loading', sourceSummary, dimensionsMm: null });
 
-        webViewRef.current?.injectJavaScript('window.clearModels && window.clearModels(); true;');
+        const toUpload = resolved.models.filter((m) => !loadedInWebViewRef.current.has(m.key));
 
-        for (let i = 0; i < resolved.models.length; i += 1) {
-          const model = resolved.models[i];
+        for (let i = 0; i < toUpload.length; i += 1) {
+          const model = toUpload[i];
           if (!active || controller.signal.aborted) return;
 
-          const verb = model.source === 'local' ? 'Loading' : 'Fetching';
-          setLoadingState({
-            status: 'loading',
-            message: `${verb} ${model.label} (${i + 1}/${resolved.models.length})...`,
-            offlineMissing: false,
-          });
-
-          const b64 = await loadGlbAsBase64(model, controller.signal);
-          if (!active || controller.signal.aborted) return;
+          let b64 = b64CacheRef.current.get(model.key);
+          if (!b64) {
+            const verb = model.source === 'local' ? 'Loading' : 'Fetching';
+            setLoadingState({
+              status: 'loading',
+              message: `${verb} ${model.label} (${i + 1}/${toUpload.length})...`,
+              offlineMissing: false,
+            });
+            b64 = await loadGlbAsBase64(model, controller.signal);
+            if (!active || controller.signal.aborted) return;
+            b64CacheRef.current.set(model.key, b64);
+          }
 
           const safeId = JSON.stringify(model.key);
           webViewRef.current?.injectJavaScript(`window.beginModel(${safeId}); true;`);
@@ -102,11 +120,17 @@ export const Live3DPreview = forwardRef(function Live3DPreview(
             );
           }
           webViewRef.current?.injectJavaScript(`window.commitModel(${safeId}); true;`);
+          loadedInWebViewRef.current.add(model.key);
         }
 
         if (!active || controller.signal.aborted) return;
-        setLoadingState({ status: 'parsing', message: 'Rendering 3D model...', offlineMissing: false });
-        webViewRef.current?.injectJavaScript('window.finishBatch(); true;');
+        if (toUpload.length > 0) {
+          setLoadingState({ status: 'parsing', message: 'Assembling 3D model...', offlineMissing: false });
+        }
+        const activeKeys = resolved.models.map((m) => m.key);
+        webViewRef.current?.injectJavaScript(
+          `window.applyAssembly && window.applyAssembly(${JSON.stringify(activeKeys)}); true;`
+        );
       } catch (error) {
         if (!active || controller.signal.aborted) return;
         const message = error?.message || 'Could not load 3D models.';
